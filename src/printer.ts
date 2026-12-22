@@ -15,8 +15,7 @@ import type { AST, AST_NODE_TYPES, Comment, NodeLike } from "./types.ts";
 import {
   getNodeRange,
   pushMapping,
-  toVolarMapping,
-  type InternalMapping,
+  type Mapping,
   type SourceRange,
 } from "./mappings.ts";
 
@@ -66,8 +65,8 @@ function createPrinterContext<Data>(
   options: PrintOptions<Data>,
 ): InternalPrinterContext {
   const chunks: string[] = [];
-  const mappings: InternalMapping<Data>[] = [];
-  const extraMappings: InternalMapping<Data>[] = [];
+  const mappings: Mapping<Data>[] = [];
+  const extraMappings: Mapping<Data>[] = [];
   let generatedOffset = 0;
 
   const isUntouched = options.isUntouched ?? defaultIsUntouched;
@@ -331,7 +330,7 @@ function createPrinterContext<Data>(
     result() {
       return {
         code: chunks.join(""),
-        mappings: [...mappings, ...extraMappings].map(toVolarMapping),
+        mappings: [...mappings, ...extraMappings],
       };
     },
   };

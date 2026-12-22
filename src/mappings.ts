@@ -1,8 +1,9 @@
-import type { Mapping } from "@volar/source-map";
+import type { Mapping as VolarMapping } from "@volar/source-map";
 import type { AST } from "./types.ts";
 import { DO_NOT_COMBINE } from "./api.ts";
 
-export interface InternalMapping<Data = unknown> {
+/** Half-open ranges in the original source and the generated code. */
+export interface Mapping<Data = unknown> {
   sourceStart: number;
   sourceEnd: number;
   generatedStart: number;
@@ -37,8 +38,8 @@ export function getNodeRange(node: AST.Node): SourceRange | undefined {
 }
 
 export function pushMapping<Data>(
-  mappings: InternalMapping<Data>[],
-  mapping: InternalMapping<Data>,
+  mappings: Mapping<Data>[],
+  mapping: Mapping<Data>,
   combineMappingData: (left: Data, right: Data) => Data | typeof DO_NOT_COMBINE,
 ): void {
   const previous = mappings.at(-1);
@@ -63,10 +64,7 @@ export function pushMapping<Data>(
  * @param right
  * @returns
  */
-function canMerge<Data>(
-  left: InternalMapping<Data>,
-  right: InternalMapping<Data>,
-): boolean {
+function canMerge<Data>(left: Mapping<Data>, right: Mapping<Data>): boolean {
   return (
     left.sourceEnd - left.sourceStart ===
       left.generatedEnd - left.generatedStart &&
@@ -78,8 +76,8 @@ function canMerge<Data>(
 }
 
 export function toVolarMapping<Data>(
-  mapping: InternalMapping<Data>,
-): Mapping<Data> {
+  mapping: Mapping<Data>,
+): VolarMapping<Data> {
   const sourceLength = mapping.sourceEnd - mapping.sourceStart;
   const generatedLength = mapping.generatedEnd - mapping.generatedStart;
   return {

@@ -14,4 +14,4 @@ export {
   type PrinterContext,
 } from "./api.ts";
 export type { AST, NodeLike, Comment } from "./types.ts";
-export type { SourceRange } from "./mappings.ts";
+export { toVolarMapping, type Mapping, type SourceRange } from "./mappings.ts";

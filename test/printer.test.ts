@@ -1,8 +1,12 @@
 import { Parser, type Options } from "acorn";
 import { tsPlugin } from "@sveltejs/acorn-typescript";
 import { describe, expect, it } from "vitest";
-import { DO_NOT_COMBINE } from "../src/api.ts";
-import { print } from "../src/index.ts";
+import {
+  DO_NOT_COMBINE,
+  print,
+  toVolarMapping,
+  type Mapping,
+} from "../src/index.ts";
 import type { AST, Comment } from "../src/types.ts";
 
 const TsParser = Parser.extend(tsPlugin());
@@ -17,6 +21,64 @@ function parse(source: string, options?: Partial<Options>): AST.Program {
   }) as AST.Program;
 }
 
+it("keeps individual writes and appends extra mappings when merging is disabled", () => {
+  const source = "ab";
+  const ast = parse(source);
+  const result = print(ast, {
+    source,
+    isUntouched: () => false,
+    combineMappingData: () => DO_NOT_COMBINE,
+    printers: {
+      Program(_, context) {
+        context.writeMapped("x", 0, 1);
+        context.createExtraMapping({ start: 0, end: 2 }, 0, 2);
+        context.writeSource(1, 2);
+      },
+    },
+  });
+  expect(result.code).toBe("xb");
+  expect(result.mappings).toMatchObject([
+    { sourceStart: 0, sourceEnd: 1, generatedStart: 0, generatedEnd: 1 },
+    { sourceStart: 1, sourceEnd: 2, generatedStart: 1, generatedEnd: 2 },
+    { sourceStart: 0, sourceEnd: 2, generatedStart: 0, generatedEnd: 2 },
+  ]);
+});
+
+it("converts ranges to Volar offsets and lengths on demand", () => {
+  const mappings: Mapping<string>[] = [
+    {
+      sourceStart: 2,
+      sourceEnd: 5,
+      generatedStart: 7,
+      generatedEnd: 9,
+      data: "edit",
+    },
+    {
+      sourceStart: 5,
+      sourceEnd: 5,
+      generatedStart: 9,
+      generatedEnd: 9,
+      data: "cursor",
+    },
+  ];
+  expect(mappings.map(toVolarMapping)).toStrictEqual([
+    {
+      sourceOffsets: [2],
+      generatedOffsets: [7],
+      lengths: [3],
+      generatedLengths: [2],
+      data: "edit",
+    },
+    {
+      sourceOffsets: [5],
+      generatedOffsets: [9],
+      lengths: [0],
+      generatedLengths: undefined,
+      data: "cursor",
+    },
+  ]);
+});
+
 describe("untouched preservation", () => {
   it("preserves an untouched program byte-for-byte", () => {
     const source = "const answer = 42;\n";
@@ -25,10 +87,15 @@ describe("untouched preservation", () => {
     const result = print(ast, { source });
 
     expect(result.code).toBe(source);
-    expect(result.mappings).toHaveLength(1);
-    expect(result.mappings[0].sourceOffsets).toEqual([0]);
-    expect(result.mappings[0].generatedOffsets).toEqual([0]);
-    expect(result.mappings[0].lengths).toEqual([source.length]);
+    expect(result.mappings).toStrictEqual([
+      {
+        sourceStart: 0,
+        sourceEnd: source.length,
+        generatedStart: 0,
+        generatedEnd: source.length,
+        data: undefined,
+      },
+    ]);
   });
 
   it("prints a touched parent while preserving untouched descendants and source gaps", () => {
@@ -41,10 +108,14 @@ describe("untouched preservation", () => {
     });
 
     expect(result.code).toBe(source);
-    expect(result.mappings).toHaveLength(1);
-    expect(result.mappings[0].sourceOffsets).toEqual([0]);
-    expect(result.mappings[0].generatedOffsets).toEqual([0]);
-    expect(result.mappings[0].lengths).toEqual([source.length]);
+    expect(result.mappings).toMatchObject([
+      {
+        sourceStart: 0,
+        sourceEnd: source.length,
+        generatedStart: 0,
+        generatedEnd: source.length,
+      },
+    ]);
   });
 
   it("supports custom untouched detection", () => {
@@ -61,11 +132,13 @@ describe("untouched preservation", () => {
     });
 
     expect(result.code).toBe(source);
-    expect(result.mappings.map((mapping) => mapping.lengths[0])).toEqual([
-      "const untouched = 1;\n".length,
-      "regenerated".length,
-      "2".length,
-      "".length, // EOF mapping
+    expect(
+      result.mappings.map((m) => source.slice(m.sourceStart, m.sourceEnd)),
+    ).toEqual([
+      "const untouched = 1;\n",
+      "regenerated",
+      "2",
+      "", // EOF mapping
     ]);
   });
 
@@ -83,8 +156,7 @@ describe("untouched preservation", () => {
     );
 
     expect(result.code).toBe("actual");
-    expect(result.mappings[0].sourceOffsets).toEqual([0]);
-    expect(result.mappings[0].lengths).toEqual([6]);
+    expect(result.mappings[0]).toMatchObject({ sourceStart: 0, sourceEnd: 6 });
   });
 
   it("prints declaration with source gap preservation", () => {
@@ -118,10 +190,9 @@ describe("untouched preservation", () => {
     });
 
     expect(result.code).toBe("234567");
-    expect(result.mappings).toHaveLength(1);
-    expect(result.mappings[0].sourceOffsets).toEqual([2]);
-    expect(result.mappings[0].generatedOffsets).toEqual([0]);
-    expect(result.mappings[0].lengths).toEqual([6]);
+    expect(result.mappings).toMatchObject([
+      { sourceStart: 2, sourceEnd: 8, generatedStart: 0, generatedEnd: 6 },
+    ]);
   });
 
   it("supports getMappingData without combineMappingData", () => {
@@ -179,11 +250,10 @@ describe("untouched preservation", () => {
     });
 
     expect(result.code).toBe("234567");
-    expect(result.mappings).toHaveLength(2);
-    expect(result.mappings[0].sourceOffsets).toEqual([2]);
-    expect(result.mappings[0].lengths).toEqual([3]);
-    expect(result.mappings[1].sourceOffsets).toEqual([5]);
-    expect(result.mappings[1].lengths).toEqual([3]);
+    expect(result.mappings).toMatchObject([
+      { sourceStart: 2, sourceEnd: 5, generatedStart: 0, generatedEnd: 3 },
+      { sourceStart: 5, sourceEnd: 8, generatedStart: 3, generatedEnd: 6 },
+    ]);
   });
 
   it("throws when isUntouched returns true but node has no source range", () => {
@@ -279,13 +349,10 @@ describe("printer context API", () => {
     });
 
     expect(result.code).toBe("hello world");
-    expect(result.mappings).toHaveLength(2);
-    expect(result.mappings[0].sourceOffsets).toEqual([0]);
-    expect(result.mappings[0].lengths).toEqual([5]);
-    expect(result.mappings[0].generatedOffsets).toEqual([0]);
-    expect(result.mappings[1].sourceOffsets).toEqual([6]);
-    expect(result.mappings[1].lengths).toEqual([5]);
-    expect(result.mappings[1].generatedOffsets).toEqual([6]);
+    expect(result.mappings).toMatchObject([
+      { sourceStart: 0, sourceEnd: 5, generatedStart: 0, generatedEnd: 5 },
+      { sourceStart: 6, sourceEnd: 11, generatedStart: 6, generatedEnd: 11 },
+    ]);
   });
 
   it("throws when writePreservedNode has no source range", () => {
@@ -357,23 +424,24 @@ describe("custom printers", () => {
     expect(result.code).toBe("a = foo(bar); new Baz(qux);");
 
     const callParen = result.mappings.find(
-      (m) => m.sourceOffsets[0] <= 7 && m.sourceOffsets[0] + m.lengths[0] >= 8,
+      (m) => m.sourceStart <= 7 && m.sourceEnd >= 8,
     );
     // foo(bar
-    expect(callParen).toBeDefined();
-    expect(callParen!.sourceOffsets[0]).toBe(4);
-    expect(callParen!.lengths[0]).toBe(7);
-    expect(callParen!.data).toEqual({ label: "Identifier" });
+    expect(callParen).toMatchObject({
+      sourceStart: 4,
+      sourceEnd: 11,
+      data: { label: "Identifier" },
+    });
 
     // Baz(qux
     const newParen = result.mappings.find(
-      (m) =>
-        m.sourceOffsets[0] <= 21 && m.sourceOffsets[0] + m.lengths[0] >= 22,
+      (m) => m.sourceStart <= 21 && m.sourceEnd >= 22,
     );
-    expect(newParen).toBeDefined();
-    expect(newParen!.sourceOffsets[0]).toBe(18);
-    expect(newParen!.lengths[0]).toBe(7);
-    expect(newParen!.data).toEqual({ label: "Identifier" });
+    expect(newParen).toMatchObject({
+      sourceStart: 18,
+      sourceEnd: 25,
+      data: { label: "Identifier" },
+    });
   });
 
   it("supports getMappingData for leaf node mappings", () => {
@@ -1268,11 +1336,10 @@ describe("createExtraMapping", () => {
     );
 
     expect(result.code).toBe("helloworld");
-    expect(result.mappings).toHaveLength(2);
-    expect(result.mappings[0].sourceOffsets).toEqual([0]);
-    expect(result.mappings[0].lengths).toEqual([5]);
-    expect(result.mappings[1].sourceOffsets).toEqual([5]);
-    expect(result.mappings[1].lengths).toEqual([5]);
+    expect(result.mappings).toMatchObject([
+      { sourceStart: 0, sourceEnd: 5, generatedStart: 0, generatedEnd: 5 },
+      { sourceStart: 5, sourceEnd: 10, generatedStart: 5, generatedEnd: 10 },
+    ]);
   });
 
   it("extra mappings are not merged with regular ones even when adjacent", () => {
@@ -1302,8 +1369,10 @@ describe("createExtraMapping", () => {
       },
     );
 
-    expect(result.mappings).toHaveLength(2);
-    expect(result.mappings.map((m) => m.sourceOffsets[0])).toEqual([0, 5]);
+    expect(result.mappings).toMatchObject([
+      { sourceStart: 0, sourceEnd: 10, generatedStart: 0, generatedEnd: 10 },
+      { sourceStart: 5, sourceEnd: 10, generatedStart: 5, generatedEnd: 10 },
+    ]);
   });
 
   it("extra mappings carry custom data", () => {
@@ -1333,11 +1402,12 @@ describe("createExtraMapping", () => {
 
     expect(result.code).toBe("hi");
     const extra = result.mappings.find((m) => m.data?.label === "extra");
-    expect(extra).toBeDefined();
-    expect(extra!.sourceOffsets).toEqual([0]);
-    expect(extra!.lengths).toEqual([5]);
-    expect(extra!.generatedOffsets).toEqual([0]);
-    expect(extra!.generatedLengths).toEqual([2]);
+    expect(extra).toMatchObject({
+      sourceStart: 0,
+      sourceEnd: 5,
+      generatedStart: 0,
+      generatedEnd: 2,
+    });
   });
 });
 

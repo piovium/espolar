@@ -1,6 +1,5 @@
-import type { Mapping } from "@volar/source-map";
 import type { AST, AST_NODE_TYPES, Comment } from "./types.ts";
-import type { SourceRange } from "./mappings.ts";
+import type { Mapping, SourceRange } from "./mappings.ts";
 
 export interface PrintResult<Data> {
   code: string;
@@ -28,7 +27,10 @@ export interface AfterWriteNodeHookContext<Data = undefined>
 export interface PrintOptionsBase<Data> {
   source: string;
   isUntouched?: (node: AST.Node) => boolean | SourceRange;
-  combineMappingData?: (left: Data, right: Data) => Data | typeof DO_NOT_COMBINE;
+  combineMappingData?: (
+    left: Data,
+    right: Data,
+  ) => NoInfer<Data> | typeof DO_NOT_COMBINE;
   printers?: Printers<Data>;
   getLeadingComments?: (node: AST.Node) => Comment[] | undefined;
   getTrailingComments?: (node: AST.Node) => Comment[] | undefined;
