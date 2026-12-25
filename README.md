@@ -125,6 +125,7 @@ Main entry point. Returns `PrintResult<Data>`.
 | `isUntouched`                   | `(node) => boolean \| SourceRange` | Preserve a node from source. Defaults to checking `range` or `start` and `end` |
 | `getMappingData`                | `(node?) => Data`                  | Provide mapping data. Required when `Data` is not `undefined`                            |
 | `mappingMode`                   | `"all" \| "disjoint"`              | Keep overlapping mappings (default) or produce disjoint generated ranges |
+| `sortMapping`                   | `(left, right) => number`          | Compare mappings before filtering. In disjoint mode, break ties at equal generated starts |
 | `filterMapping`                 | `(mapping) => boolean`             | Keep individual mappings before resolving overlaps and merging |
 | `combineMapping`                | `(left, right) => Data \| typeof DO_NOT_COMBINE` | Return merged data or keep two eligible mappings separate |
 | `printers`                      | `Printers<Data>`                   | Override printers for specific `AST_NODE_TYPES`                                            |
@@ -148,8 +149,20 @@ Each mapping contains two half-open ranges, `[sourceStart, sourceEnd)` and
 
 #### Mapping order and merging
 
-After printing, espolar sorts all mappings by `generatedStart`. Ties keep
-their creation order. For each mapping, espolar applies these steps in order.
+After printing, espolar sorts mappings by ascending `generatedStart` by
+default. Pass `sortMapping(left, right)` to customize the order. Return
+a negative number to put `left` first, a positive number to put `right`
+first, or zero to keep creation order.
+
+- In `"all"` mode, the comparator controls the full order. For example,
+  `sortMapping: (a, b) => a.sourceStart - b.sourceStart` sorts by source
+  position. Use `sortMapping: () => 0` to keep creation order throughout.
+- In `"disjoint"` mode, the printer scans in ascending `generatedStart`
+  order and calls the comparator only for ties. For example,
+  `sortMapping: (a, b) => b.generatedEnd - a.generatedEnd` gives the
+  longest range at each start first priority.
+
+The printer processes each mapping in the resulting order.
 
 1. **Filter.** Skip the mapping if `filterMapping(mapping)` returns `false`.
 2. **Resolve overlaps.** The default `"all"` mode allows overlaps. In
@@ -166,9 +179,9 @@ their creation order. For each mapping, espolar applies these steps in order.
 
 By default, `defaultCombineMapping` merges eligible mappings when
 `left.data === right.data`, even for equal-length text replacements.
-`filterMapping` and `combineMapping` receive read-only mappings. Use method
-syntax to access the original source and the complete generated code
-through `this.source` and `this.code`.
+`sortMapping`, `filterMapping` and `combineMapping` receive read-only
+mappings. Use method syntax to access the original source and the complete
+generated code through `this.source` and `this.code`.
 
 For example, this printer changes `fn(1);` to `fn(2);`. It merges the
 copied `fn` and `(` but keeps the replacement `2` separate.

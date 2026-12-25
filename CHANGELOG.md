@@ -12,12 +12,14 @@
   `defaultCombineMappingData` to `defaultCombineMapping`. Both now take
   read-only mappings. Access the previous arguments as `left.data` and
   `right.data`.
-- Mappings are sorted by `generatedStart` before merging.
-  Ties preserve creation order.
+- Mappings are sorted by `generatedStart` before filtering and merging by
+  default. Use `sortMapping(left, right)` to customize the order in `"all"`
+  mode or break ties at equal generated starts in `"disjoint"` mode.
+  Returning zero preserves creation order.
 - Use `filterMapping` to drop individual mappings before overlap resolution
   and `mappingMode: "disjoint"` to skip overlapping generated ranges.
-  Both `filterMapping` and `combineMapping` run after printing and provide
-  the original and generated text through `this.source` and `this.code`.
+  `sortMapping`, `filterMapping` and `combineMapping` run after printing and
+  provide the original and generated text through `this.source` and `this.code`.
 
 ## 0.7.x
 

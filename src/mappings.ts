@@ -55,24 +55,30 @@ export function finalizeMappings<Data>(
 ): Mapping<Data>[] {
   const {
     source,
+    sortMapping,
     filterMapping = () => true,
     combineMapping = defaultCombineMapping,
   } = options;
   const ctx: MappingOperationContext = { source, code };
-  const sorted = mappings.toSorted(
-    (a, b) => a.generatedStart - b.generatedStart,
-  );
+  const disjoint = options.mappingMode === "disjoint";
+  const sorted = mappings.toSorted((left, right) => {
+    // The disjoint scan relies on nondecreasing generated starts.
+    const byStart = left.generatedStart - right.generatedStart;
+    if (!sortMapping || (disjoint && byStart !== 0)) {
+      return byStart;
+    }
+    return sortMapping.call(ctx, left, right);
+  });
 
   const result: Mapping<Data>[] = [];
   let previous: Mapping<Data> | undefined;
   for (const mapping of sorted) {
+    mapping.generatedStart = Math.min(mapping.generatedStart, code.length);
+    mapping.generatedEnd = Math.min(mapping.generatedEnd, code.length);
     if (!filterMapping.call(ctx, mapping)) {
       continue;
     }
-    if (
-      options.mappingMode === "disjoint" &&
-      mapping.generatedStart < (result.at(-1)?.generatedEnd ?? 0)
-    ) {
+    if (disjoint && mapping.generatedStart < (previous?.generatedEnd ?? 0)) {
       continue;
     }
 

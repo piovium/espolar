@@ -34,8 +34,21 @@ export interface PrintOptionsBase<Data> {
   isUntouched?: (node: AST.Node) => boolean | SourceRange;
   /** Allow overlaps (default) or skip overlapping ranges in generated order. */
   mappingMode?: "all" | "disjoint";
+  /**
+   * Compare mappings before filtering and merging. Defaults to ascending
+   * generatedStart. In disjoint mode, only breaks ties at the same start.
+   * Return zero to preserve creation order.
+   */
+  sortMapping?: (
+    this: MappingOperationContext,
+    left: Readonly<Mapping<Data>>,
+    right: Readonly<Mapping<Data>>,
+  ) => number;
   /** Return false to skip a mapping before resolving overlaps or merging. */
-  filterMapping?: (this: MappingOperationContext, mapping: Readonly<Mapping<Data>>) => boolean;
+  filterMapping?: (
+    this: MappingOperationContext,
+    mapping: Readonly<Mapping<Data>>,
+  ) => boolean;
   /**
    * Return merged data or DO_NOT_COMBINE for length-preserving mappings
    * that touch in both texts. Access the texts via this.source and this.code.

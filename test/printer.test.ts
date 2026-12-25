@@ -1314,6 +1314,55 @@ it("preserves parens around let[a] assignment in script mode", () => {
 });
 
 describe("mapping finalization", () => {
+  it("sorts by source before filtering and keeps ties in creation order", () => {
+    const seen: number[] = [];
+    const { mappings } = print(parse("ab"), {
+      source: "ab",
+      isUntouched: () => false,
+      sortMapping(left, right) {
+        expect(this.source).toBe("ab");
+        expect(this.code).toBe("baa");
+        return left.sourceStart - right.sourceStart;
+      },
+      filterMapping(mapping) {
+        seen.push(mapping.generatedStart);
+        return true;
+      },
+      printers: {
+        Program(_, ctx) {
+          ctx.writeSource(1, 2);
+          ctx.writeSource(0, 1);
+          ctx.writeSource(0, 1);
+        },
+      },
+    });
+
+    expect(seen).toEqual([1, 2, 0]);
+    expect(mappings.map((m) => m.generatedStart)).toEqual([1, 2, 0]);
+  });
+
+  it("uses custom priority at equal starts without losing earlier disjoint spans", () => {
+    const { mappings } = print(parse("ab"), {
+      source: "ab",
+      isUntouched: () => false,
+      mappingMode: "disjoint",
+      getMappingData: () => 0,
+      sortMapping: (left, right) => right.data - left.data,
+      printers: {
+        Program(_, ctx) {
+          ctx.appendMapping({ sourceStart: 0, sourceEnd: 1, generatedEnd: 1 });
+          ctx.writeSource(0, 1, 1);
+          ctx.writeSource(1, 2, 2);
+        },
+      },
+    });
+
+    expect(mappings).toMatchObject([
+      { generatedStart: 0, generatedEnd: 1, data: 1 },
+      { generatedStart: 1, generatedEnd: 2, data: 2 },
+    ]);
+  });
+
   it("keeps a cursor mapping separate when its data differs from both neighbors", () => {
     const { mappings } = print(parse("ab"), {
       source: "ab",
