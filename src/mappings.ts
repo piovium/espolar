@@ -1,6 +1,10 @@
 import type { Mapping as VolarMapping } from "@volar/source-map";
 import type { AST } from "./types.ts";
-import { DO_NOT_COMBINE } from "./api.ts";
+import {
+  DO_NOT_COMBINE,
+  type MappingOperationContext,
+  type PrintOptionsBase,
+} from "./api.ts";
 
 /** Half-open ranges in the original source and the generated code. */
 export interface Mapping<Data = unknown> {
@@ -37,39 +41,67 @@ export function getNodeRange(node: AST.Node): SourceRange | undefined {
   return undefined;
 }
 
-export function pushMapping<Data>(
-  mappings: Mapping<Data>[],
-  mapping: Mapping<Data>,
-  combineMappingData: (left: Data, right: Data) => Data | typeof DO_NOT_COMBINE,
-): void {
-  const previous = mappings.at(-1);
-  let combinedData: Data | typeof DO_NOT_COMBINE;
-  if (
-    previous &&
-    canMerge(previous, mapping) &&
-    (combinedData = combineMappingData(previous.data, mapping.data)) !==
-      DO_NOT_COMBINE
-  ) {
-    previous.sourceEnd = mapping.sourceEnd;
-    previous.generatedEnd = mapping.generatedEnd;
-    previous.data = combinedData;
-  } else {
-    mappings.push(mapping);
-  }
+export function defaultCombineMapping<Data>(
+  left: Readonly<Mapping<Data>>,
+  right: Readonly<Mapping<Data>>,
+): Data | typeof DO_NOT_COMBINE {
+  return left.data === right.data ? left.data : DO_NOT_COMBINE;
 }
 
-/**
- * Two adjacent mappings with identical lengths can be merged into one mapping.
- * @param left
- * @param right
- * @returns
- */
-function canMerge<Data>(left: Mapping<Data>, right: Mapping<Data>): boolean {
+export function finalizeMappings<Data>(
+  mappings: Mapping<Data>[],
+  code: string,
+  options: PrintOptionsBase<Data>,
+): Mapping<Data>[] {
+  const {
+    source,
+    filterMapping = () => true,
+    combineMapping = defaultCombineMapping,
+  } = options;
+  const ctx: MappingOperationContext = { source, code };
+  const sorted = mappings.toSorted(
+    (a, b) => a.generatedStart - b.generatedStart,
+  );
+
+  const result: Mapping<Data>[] = [];
+  let previous: Mapping<Data> | undefined;
+  for (const mapping of sorted) {
+    if (!filterMapping.call(ctx, mapping)) {
+      continue;
+    }
+    if (
+      options.mappingMode === "disjoint" &&
+      mapping.generatedStart < (result.at(-1)?.generatedEnd ?? 0)
+    ) {
+      continue;
+    }
+
+    if (previous && canMerge(previous, mapping)) {
+      const data = combineMapping.call(ctx, previous, mapping);
+      if (data !== DO_NOT_COMBINE) {
+        previous.sourceEnd = mapping.sourceEnd;
+        previous.generatedEnd = mapping.generatedEnd;
+        previous.data = data;
+        continue;
+      }
+    }
+    result.push(mapping);
+    previous = mapping;
+  }
+  return result;
+}
+
+function preservesLength(mapping: Mapping): boolean {
   return (
-    left.sourceEnd - left.sourceStart ===
-      left.generatedEnd - left.generatedStart &&
-    right.sourceEnd - right.sourceStart ===
-      right.generatedEnd - right.generatedStart &&
+    mapping.sourceEnd - mapping.sourceStart ===
+    mapping.generatedEnd - mapping.generatedStart
+  );
+}
+
+function canMerge(left: Mapping, right: Mapping): boolean {
+  return (
+    preservesLength(left) &&
+    preservesLength(right) &&
     left.sourceEnd === right.sourceStart &&
     left.generatedEnd === right.generatedStart
   );

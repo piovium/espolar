@@ -2,6 +2,7 @@ import { Parser, type Options } from "acorn";
 import { tsPlugin } from "@sveltejs/acorn-typescript";
 import { describe, expect, it } from "vitest";
 import {
+  defaultCombineMapping,
   DO_NOT_COMBINE,
   print,
   toVolarMapping,
@@ -21,26 +22,31 @@ function parse(source: string, options?: Partial<Options>): AST.Program {
   }) as AST.Program;
 }
 
-it("keeps individual writes and appends extra mappings when merging is disabled", () => {
+it("orders overlapping mappings by generated start when merging is disabled", () => {
   const source = "ab";
   const ast = parse(source);
   const result = print(ast, {
     source,
     isUntouched: () => false,
-    combineMappingData: () => DO_NOT_COMBINE,
+    combineMapping: () => DO_NOT_COMBINE,
     printers: {
       Program(_, context) {
         context.writeMapped("x", 0, 1);
-        context.createExtraMapping({ start: 0, end: 2 }, 0, 2);
         context.writeSource(1, 2);
+        context.appendMapping({
+          sourceStart: 0,
+          sourceEnd: 2,
+          generatedStart: 0,
+          generatedEnd: 2,
+        });
       },
     },
   });
   expect(result.code).toBe("xb");
   expect(result.mappings).toMatchObject([
     { sourceStart: 0, sourceEnd: 1, generatedStart: 0, generatedEnd: 1 },
-    { sourceStart: 1, sourceEnd: 2, generatedStart: 1, generatedEnd: 2 },
     { sourceStart: 0, sourceEnd: 2, generatedStart: 0, generatedEnd: 2 },
+    { sourceStart: 1, sourceEnd: 2, generatedStart: 1, generatedEnd: 2 },
   ]);
 });
 
@@ -195,7 +201,7 @@ describe("untouched preservation", () => {
     ]);
   });
 
-  it("supports getMappingData without combineMappingData", () => {
+  it("supports getMappingData without combineMapping", () => {
     const source = "const a = 1;\nconst b = 2;";
     const ast = parse(source);
     const firstDecl = ast.body[0];
@@ -209,7 +215,7 @@ describe("untouched preservation", () => {
     expect(result.mappings[0].data).toBe("VariableDeclarator");
   });
 
-  it("supports explicit combineMappingData", () => {
+  it("supports explicit combineMapping", () => {
     const source = "let a = 1;\na = 2;";
     const ast = parse(source);
 
@@ -217,7 +223,7 @@ describe("untouched preservation", () => {
       source,
       isUntouched: (node) => node.type !== "Program",
       getMappingData: (node) => node?.type || null,
-      combineMappingData: (left, right) =>
+      combineMapping: ({ data: left }, { data: right }) =>
         left === null ? right : right === null ? left : `${left}+${right}`,
     });
 
@@ -227,7 +233,7 @@ describe("untouched preservation", () => {
     );
   });
 
-  it("supports combineMappingData returning DO_NOT_COMBINE to prevent merging", () => {
+  it("supports combineMapping returning DO_NOT_COMBINE to prevent merging", () => {
     const source = "0123456789";
     const node = {
       type: "Identifier",
@@ -240,7 +246,7 @@ describe("untouched preservation", () => {
       source,
       isUntouched: () => false,
       getMappingData: () => "d",
-      combineMappingData: () => DO_NOT_COMBINE,
+      combineMapping: () => DO_NOT_COMBINE,
       printers: {
         Identifier: (_node, context) => {
           context.writeSource(2, 5);
@@ -338,11 +344,11 @@ describe("printer context API", () => {
         Identifier: (_node, context) => {
           context.writeMapped("hello", 0, 5);
           context.write(" ");
-          context.appendMapping(
-            { start: 6, end: 11 },
-            context.generatedOffset,
-            context.generatedOffset + 5,
-          );
+          context.appendMapping({
+            sourceStart: 6,
+            sourceEnd: 11,
+            generatedEnd: context.generatedOffset + 5,
+          });
           context.write("world");
         },
       },
@@ -407,7 +413,7 @@ describe("custom printers", () => {
       source,
       isUntouched: () => false,
       getMappingData: (node) => ({ label: node?.type ?? "gap" }),
-      combineMappingData: (left, right) => right,
+      combineMapping: (_, right) => right.data,
       experimentalGetLeftParenSourceRange: (node) => {
         if (node.type === "CallExpression") {
           // "a = foo(bar)" — "(" at position 7
@@ -452,7 +458,7 @@ describe("custom printers", () => {
       source,
       isUntouched: () => false,
       getMappingData: (node) => node?.type,
-      combineMappingData: (left, right) => right || left,
+      combineMapping: (left, right) => right.data || left.data,
     });
 
     expect(result.code).toBe("const total = add(1, 2);");
@@ -1307,107 +1313,251 @@ it("preserves parens around let[a] assignment in script mode", () => {
   expect(result.code).toBe("var let = [], a = 0; (let[a] = []);");
 });
 
-describe("createExtraMapping", () => {
-  it("includes extra mappings in result without merging", () => {
-    const source = "0123456789";
-
-    const result = print(
-      {
-        type: "Identifier",
-        start: 0,
-        end: 10,
-        name: "hello",
-      } as AST.Identifier,
-      {
-        source,
-        isUntouched: () => false,
-        printers: {
-          Identifier: (_node, context) => {
-            context.writeMapped("hello", 0, 5);
-            context.createExtraMapping(
-              { start: 5, end: 10 },
-              context.generatedOffset,
-              context.generatedOffset + 5,
-            );
-            context.write("world");
-          },
+describe("mapping finalization", () => {
+  it("keeps a cursor mapping separate when its data differs from both neighbors", () => {
+    const { mappings } = print(parse("ab"), {
+      source: "ab",
+      isUntouched: () => false,
+      getMappingData: () => "source",
+      printers: {
+        Program(_, ctx) {
+          ctx.writeSource(0, 1);
+          ctx.appendMapping({ sourceStart: 1, sourceEnd: 1, data: "cursor" });
+          ctx.writeMapped("B", 1, 2);
         },
       },
-    );
+    });
+    expect(mappings).toMatchObject([
+      { generatedStart: 0, generatedEnd: 1, data: "source" },
+      { generatedStart: 1, generatedEnd: 1, data: "cursor" },
+      { generatedStart: 1, generatedEnd: 2, data: "source" },
+    ]);
+  });
+
+  it("merges copies and empty gaps while isolating a generated parenthesis", () => {
+    const source = "fn +x";
+    const { code, mappings } = print(parse(source), {
+      source,
+      isUntouched: () => false,
+      combineMapping(left, right) {
+        const isVerbatim = (mapping: Mapping) =>
+          this.source.slice(mapping.sourceStart, mapping.sourceEnd) ===
+          this.code.slice(mapping.generatedStart, mapping.generatedEnd);
+        return isVerbatim(left) && isVerbatim(right)
+          ? defaultCombineMapping(left, right)
+          : DO_NOT_COMBINE;
+      },
+      printers: {
+        Program(_, ctx) {
+          ctx.writeSource(0, 1);
+          ctx.writeSource(1, 1);
+          ctx.writeMapped("n", 1, 2);
+          ctx.writeMapped("(", 2, 3);
+          ctx.writeSource(3, 5);
+          ctx.write(")");
+        },
+      },
+    });
+    expect(code).toBe("fn(+x)");
+    expect(mappings).toMatchObject([
+      { sourceStart: 0, sourceEnd: 2 },
+      { sourceStart: 2, sourceEnd: 3 },
+      { sourceStart: 3, sourceEnd: 5 },
+    ]);
+  });
+
+  it("passes the accumulated range and data to the next merge", () => {
+    const { mappings } = print(parse("abc"), {
+      source: "abc",
+      isUntouched: () => false,
+      getMappingData: () => 1,
+      combineMapping(left, right) {
+        if (right.sourceStart === 2) {
+          expect(left).toEqual({
+            sourceStart: 0,
+            sourceEnd: 2,
+            generatedStart: 1,
+            generatedEnd: 3,
+            data: 2,
+          });
+        }
+        return left.data + right.data;
+      },
+      printers: {
+        Program(_, ctx) {
+          ctx.write("!");
+          ctx.writeSource(0, 1);
+          ctx.writeMapped("B", 1, 2);
+          ctx.writeSource(2, 3);
+        },
+      },
+    });
+    expect(mappings).toMatchObject([{ data: 3 }]);
+  });
+
+  it("never calls the combiner across gaps or length changes", () => {
+    const { mappings } = print(parse("abcdef"), {
+      source: "abcdef",
+      isUntouched: () => false,
+      combineMapping() {
+        throw new Error("ineligible merge");
+      },
+      printers: {
+        Program(_, ctx) {
+          ctx.writeSource(0, 1);
+          ctx.writeSource(2, 3);
+          ctx.write(" ");
+          ctx.writeSource(3, 4);
+          ctx.writeMapped("XX", 4, 5);
+          ctx.writeSource(5, 6);
+        },
+      },
+    });
+    expect(mappings).toHaveLength(5);
+  });
+
+  it("filters fallbacks before resolving overlaps and merging disjoint spans", () => {
+    const { mappings } = print(parse("abcd"), {
+      source: "abcd",
+      isUntouched: () => false,
+      mappingMode: "disjoint",
+      getMappingData: () => "source",
+      filterMapping: (mapping) => mapping.data !== "fallback",
+      printers: {
+        Program(_, ctx) {
+          ctx.appendMapping({
+            sourceStart: 3,
+            sourceEnd: 4,
+            generatedStart: 3,
+            generatedEnd: 4,
+          });
+          ctx.appendMapping({
+            sourceStart: 0,
+            sourceEnd: 1,
+            generatedEnd: 1,
+            data: "fallback",
+          });
+          ctx.writeMapped("", 0, 0, "cursor");
+          ctx.writeSource(0, 2);
+          ctx.appendMapping({
+            sourceStart: 1,
+            sourceEnd: 3,
+            generatedStart: 1,
+            generatedEnd: 3,
+          });
+          ctx.appendMapping({
+            sourceStart: 2,
+            sourceEnd: 3,
+            generatedEnd: 3,
+          });
+          ctx.write("cd");
+        },
+      },
+    });
+    expect(mappings).toMatchObject([
+      { generatedStart: 0, generatedEnd: 0, data: "cursor" },
+      {
+        sourceStart: 0,
+        sourceEnd: 4,
+        generatedStart: 0,
+        generatedEnd: 4,
+        data: "source",
+      },
+    ]);
+  });
+});
+
+describe("appendMapping", () => {
+  it("merges adjacent length-preserving mappings with equal data by default", () => {
+    const source = "abcdefghij";
+    const result = print(parse(source), {
+      source,
+      isUntouched: () => false,
+      printers: {
+        Program(_, ctx) {
+          ctx.writeMapped("hello", 0, 5);
+          ctx.appendMapping({
+            sourceStart: 5,
+            sourceEnd: 10,
+            generatedEnd: ctx.generatedOffset + 5,
+          });
+          ctx.write("world");
+        },
+      },
+    });
 
     expect(result.code).toBe("helloworld");
     expect(result.mappings).toMatchObject([
-      { sourceStart: 0, sourceEnd: 5, generatedStart: 0, generatedEnd: 5 },
-      { sourceStart: 5, sourceEnd: 10, generatedStart: 5, generatedEnd: 10 },
-    ]);
-  });
-
-  it("extra mappings are not merged with regular ones even when adjacent", () => {
-    const source = "0123456789";
-
-    const result = print(
-      {
-        type: "Identifier",
-        start: 0,
-        end: 10,
-        name: "hello",
-      } as AST.Identifier,
-      {
-        source,
-        isUntouched: () => false,
-        printers: {
-          Identifier: (_node, context) => {
-            context.writeSource(0, 5);
-            context.createExtraMapping(
-              { start: 5, end: 10 },
-              context.generatedOffset,
-              context.generatedOffset + 5,
-            );
-            context.writeSource(5, 10);
-          },
-        },
-      },
-    );
-
-    expect(result.mappings).toMatchObject([
       { sourceStart: 0, sourceEnd: 10, generatedStart: 0, generatedEnd: 10 },
-      { sourceStart: 5, sourceEnd: 10, generatedStart: 5, generatedEnd: 10 },
     ]);
   });
 
-  it("extra mappings carry custom data", () => {
-    const source = "hello";
-
-    const result = print<{ label: string }>(
-      {
-        type: "Identifier",
-        start: 0,
-        end: 5,
-        name: "hello",
-      } as AST.Identifier,
-      {
-        source,
-        isUntouched: () => false,
-        getMappingData: () => ({ label: "" }),
-        printers: {
-          Identifier: (_node, context) => {
-            context.write("hi");
-            context.createExtraMapping({ start: 0, end: 5 }, 0, 2, {
-              label: "extra",
+  it("lets combineMapping isolate tagged mappings while merging other writes", () => {
+    const source = "abcde";
+    const { mappings } = print(parse(source), {
+      source,
+      isUntouched: () => false,
+      getMappingData: () => "source",
+      combineMapping(left, right) {
+        return left.data === "extra" || right.data === "extra"
+          ? DO_NOT_COMBINE
+          : left.data;
+      },
+      printers: {
+        Program(_, ctx) {
+          ctx.writeSource(0, 1);
+          ctx.writeSource(1, 2);
+          for (const start of [2, 3]) {
+            ctx.appendMapping({
+              sourceStart: start,
+              sourceEnd: start + 1,
+              generatedEnd: ctx.generatedOffset + 1,
+              data: "extra",
             });
-          },
+            ctx.write(source[start]);
+          }
+          ctx.writeSource(4, 5);
         },
       },
-    );
+    });
+
+    expect(mappings).toMatchObject([
+      { generatedStart: 0, generatedEnd: 2, data: "source" },
+      { generatedStart: 2, generatedEnd: 3, data: "extra" },
+      { generatedStart: 3, generatedEnd: 4, data: "extra" },
+      { generatedStart: 4, generatedEnd: 5, data: "source" },
+    ]);
+  });
+
+  it("uses the appended mapping and its data instead of a node fallback", () => {
+    const source = "hello";
+    const result = print(parse(source), {
+      source,
+      isUntouched: () => false,
+      getMappingData: () => ({ label: "node" }),
+      printers: {
+        Program(_, ctx) {
+          ctx.write("hi");
+          ctx.appendMapping({
+            sourceStart: 0,
+            sourceEnd: 5,
+            generatedStart: 0,
+            data: { label: "extra" },
+          });
+        },
+      },
+    });
 
     expect(result.code).toBe("hi");
-    const extra = result.mappings.find((m) => m.data?.label === "extra");
-    expect(extra).toMatchObject({
-      sourceStart: 0,
-      sourceEnd: 5,
-      generatedStart: 0,
-      generatedEnd: 2,
-    });
+    expect(result.mappings).toStrictEqual([
+      {
+        sourceStart: 0,
+        sourceEnd: 5,
+        generatedStart: 0,
+        generatedEnd: 2,
+        data: { label: "extra" },
+      },
+    ]);
   });
 });
 

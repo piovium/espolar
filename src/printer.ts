@@ -1,10 +1,10 @@
-import {
-  DO_NOT_COMBINE,
-  type NodePrinter,
-  type PrintOptions,
-  type PrintResult,
-  type PrinterContext,
-  type Printers,
+import type {
+  MappingInput,
+  NodePrinter,
+  PrintOptions,
+  PrintResult,
+  PrinterContext,
+  Printers,
 } from "./api.ts";
 import {
   defaultPrinters,
@@ -14,7 +14,7 @@ import {
 import type { AST, AST_NODE_TYPES, Comment, NodeLike } from "./types.ts";
 import {
   getNodeRange,
-  pushMapping,
+  finalizeMappings,
   type Mapping,
   type SourceRange,
 } from "./mappings.ts";
@@ -51,51 +51,36 @@ export function defaultIsUntouched(node: AST.Node): boolean | SourceRange {
   return getNodeRange(node) || false;
 }
 
-export function defaultCombineMappingData<T>(
-  left: T,
-  right: T,
-): T | typeof DO_NOT_COMBINE {
-  if (left === right) {
-    return left;
-  }
-  return DO_NOT_COMBINE;
-}
-
 function createPrinterContext<Data>(
   options: PrintOptions<Data>,
 ): InternalPrinterContext {
   const chunks: string[] = [];
   const mappings: Mapping<Data>[] = [];
-  const extraMappings: Mapping<Data>[] = [];
   let generatedOffset = 0;
 
   const isUntouched = options.isUntouched ?? defaultIsUntouched;
   const getMappingData = options.getMappingData ?? ((): any => undefined);
-  const combineMappingData =
-    options.combineMappingData ?? defaultCombineMappingData;
   const printers: Printers<Data> = {
     ...defaultPrinters,
     ...options.printers,
   };
 
-  const appendMapping = (
-    sourceRange: SourceRange,
-    generatedStart: number,
-    generatedEnd: number,
-    data: Data,
-  ) => {
-    pushMapping(
-      mappings,
-      {
-        sourceStart: sourceRange.start,
-        sourceEnd: sourceRange.end,
-        generatedStart,
-        generatedEnd,
-        data,
-      },
-      combineMappingData,
+  function mappingFromInput({
+    sourceStart,
+    sourceEnd,
+    generatedStart = generatedOffset,
+    generatedEnd = generatedOffset,
+    data = getMappingData(null),
+  }: MappingInput<Data>): Mapping<Data> {
+    sourceStart = Math.max(0, Math.min(sourceStart, options.source.length));
+    sourceEnd = Math.max(
+      sourceStart,
+      Math.min(sourceEnd, options.source.length),
     );
-  };
+    generatedStart = Math.max(0, generatedStart);
+    generatedEnd = Math.max(generatedStart, generatedEnd);
+    return { sourceStart, sourceEnd, generatedStart, generatedEnd, data };
+  }
 
   const context: InternalPrinterContext = {
     options: options,
@@ -117,12 +102,13 @@ function createPrinterContext<Data>(
       }
       const generatedStart = generatedOffset;
       context.write(text);
-      appendMapping(
-        { start: sourceStart, end: sourceEnd },
+      mappings.push({
+        sourceStart,
+        sourceEnd,
         generatedStart,
-        generatedOffset,
-        data ?? getMappingData(null),
-      );
+        generatedEnd: generatedOffset,
+        data: data ?? getMappingData(null),
+      });
     },
     writeNode(node, writeOpt = {}) {
       if (!node) {
@@ -194,12 +180,13 @@ function createPrinterContext<Data>(
       // can produce mapping, add that mapping
       const lastMappingGeneratedEnd = mappings.at(-1)?.generatedEnd ?? 0;
       if (range && lastMappingGeneratedEnd <= generatedStart) {
-        appendMapping(
-          range,
+        mappings.push({
+          sourceStart: range.start,
+          sourceEnd: range.end,
           generatedStart,
           generatedEnd,
-          getMappingData(node),
-        );
+          data: getMappingData(node),
+        });
       }
 
       if (options.afterWriteNode) {
@@ -295,18 +282,7 @@ function createPrinterContext<Data>(
       }
     },
     writeSource(start, end, data) {
-      if (end < start) {
-        return;
-      }
-
-      const generatedStart = generatedOffset;
-      context.write(options.source.slice(start, end));
-      appendMapping(
-        { start, end },
-        generatedStart,
-        generatedOffset,
-        data ?? getMappingData(null),
-      );
+      context.writeMapped(options.source.slice(start, end), start, end, data);
     },
     writePreservedNode(node) {
       const range = getNodeRange(node);
@@ -317,20 +293,14 @@ function createPrinterContext<Data>(
       }
       context.writeSource(range.start, range.end, getMappingData(node));
     },
-    appendMapping,
-    createExtraMapping(sourceRange, generatedStart, generatedEnd, data) {
-      extraMappings.push({
-        sourceStart: sourceRange.start,
-        sourceEnd: sourceRange.end,
-        generatedStart,
-        generatedEnd,
-        data,
-      });
+    appendMapping(mapping) {
+      mappings.push(mappingFromInput(mapping));
     },
     result() {
+      const code = chunks.join("");
       return {
-        code: chunks.join(""),
-        mappings: [...mappings, ...extraMappings],
+        code,
+        mappings: finalizeMappings(mappings, code, options),
       };
     },
   };

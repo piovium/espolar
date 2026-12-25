@@ -24,12 +24,27 @@ export interface AfterWriteNodeHookContext<Data = undefined>
   generatedEnd: number;
 }
 
+export interface MappingOperationContext {
+  source: string;
+  code: string;
+}
+
 export interface PrintOptionsBase<Data> {
   source: string;
   isUntouched?: (node: AST.Node) => boolean | SourceRange;
-  combineMappingData?: (
-    left: Data,
-    right: Data,
+  /** Allow overlaps (default) or skip overlapping ranges in generated order. */
+  mappingMode?: "all" | "disjoint";
+  /** Return false to skip a mapping before resolving overlaps or merging. */
+  filterMapping?: (this: MappingOperationContext, mapping: Readonly<Mapping<Data>>) => boolean;
+  /**
+   * Return merged data or DO_NOT_COMBINE for length-preserving mappings
+   * that touch in both texts. Access the texts via this.source and this.code.
+   * Defaults to merging when left.data === right.data.
+   */
+  combineMapping?: (
+    this: MappingOperationContext,
+    left: Readonly<Mapping<Data>>,
+    right: Readonly<Mapping<Data>>,
   ) => NoInfer<Data> | typeof DO_NOT_COMBINE;
   printers?: Printers<Data>;
   getLeadingComments?: (node: AST.Node) => Comment[] | undefined;
@@ -80,6 +95,17 @@ export interface WriteNodeOptions {
   noTrailingComment?: boolean;
 }
 
+export interface MappingInput<Data> {
+  sourceStart: number;
+  sourceEnd: number;
+  /** Defaults to the current generated offset. */
+  generatedStart?: number;
+  /** Defaults to the current generated offset. */
+  generatedEnd?: number;
+  /** Defaults to getMappingData(null). */
+  data?: Data;
+}
+
 export interface PrinterContext<Data = any> {
   readonly options: PrintOptions<Data>;
   readonly source: string;
@@ -111,19 +137,8 @@ export interface PrinterContext<Data = any> {
   ): void;
   writeSource(start: number, end: number, data?: Data): void;
   writePreservedNode(node: AST.Node): void;
-  appendMapping(
-    sourceRange: SourceRange,
-    generatedStart: number,
-    generatedEnd: number,
-    data?: Data,
-  ): void;
-  /** Extra mappings that won't be merged automatically */
-  createExtraMapping(
-    sourceRange: SourceRange,
-    generatedStart: number,
-    generatedEnd: number,
-    data?: Data,
-  ): void;
+  /** Add a mapping without writing text. It participates in node fallback and merging. */
+  appendMapping(mapping: MappingInput<Data>): void;
 }
 
 export type NodePrinter<Key extends AST_NODE_TYPES, Data> = (

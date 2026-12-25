@@ -47,9 +47,9 @@ When adding a new AST node type printer:
 2. Register it in the `defaultPrinters` object (keyed by `AST_NODE_TYPES` value)
 3. The `defaultPrinters` object uses `satisfies Printers<unknown>` — missing types become compile errors
 
-## Mappings (Volar.js)
+## Mappings
 
-The `canMerge` function in `src/mappings.ts` uses a strict adjacency check: adjacent source intervals are merged only when both source and generated offsets are EXACTLY contiguous (`left.sourceEnd === right.sourceStart` AND `left.generatedEnd === right.generatedStart`). Mapping data is combined via the `combineMappingData` callback.
+The `canMerge` function in `src/mappings.ts` requires both mappings to preserve length and touch exactly in both texts (`left.sourceEnd === right.sourceStart` and `left.generatedEnd === right.generatedStart`). The `combineMapping` callback receives both mappings and returns the merged data or `DO_NOT_COMBINE`. These rules also apply to mappings added via `appendMapping`.
 
 ## pnpm workspace
 

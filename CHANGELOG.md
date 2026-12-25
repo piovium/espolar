@@ -1,5 +1,32 @@
 # CHANGELOG
 
+## Unreleased
+
+- Replace `createExtraMapping` and positional `appendMapping`
+  calls with `appendMapping({ sourceStart, sourceEnd, generatedStart, generatedEnd, data })`.
+  Each omitted generated endpoint uses the current output offset. Omitted
+  data uses `getMappingData(null)`. Appended mappings now participate in
+  node fallback decisions and merging. To keep selected mappings separate,
+  tag them in `data` and return `DO_NOT_COMBINE` when either side has the tag.
+- Rename `combineMappingData` to `combineMapping` and
+  `defaultCombineMappingData` to `defaultCombineMapping`. Both now take
+  read-only mappings. Access the previous arguments as `left.data` and
+  `right.data`.
+- Mappings are sorted by `generatedStart` before merging.
+  Ties preserve creation order.
+- Use `filterMapping` to drop individual mappings before overlap resolution
+  and `mappingMode: "disjoint"` to skip overlapping generated ranges.
+  Both `filterMapping` and `combineMapping` run after printing and provide
+  the original and generated text through `this.source` and `this.code`.
+
+## 0.7.x
+
+- `print()` now returns espolar's own `Mapping<Data>[]` in
+  `result.mappings`. Each entry contains two half-open ranges,
+  `[sourceStart, sourceEnd)` and `[generatedStart, generatedEnd)`, plus `data`.
+  To restore the previous Volar.js format, import `toVolarMapping` from
+  `espolar` and use `result.mappings.map(toVolarMapping)`.
+
 ## 0.6.x
 - The default merging behavior of `left !== right` is abortion the merging, instead of throwing
 
