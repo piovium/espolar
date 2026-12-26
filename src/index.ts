@@ -1,11 +1,13 @@
 export { defaultIsUntouched, print } from "./printer.ts";
-export { defaultPrinters, canStartConciseBody } from "./printers.ts";
+export { getDefaultPrinters, canStartConciseBody } from "./printers.ts";
 export {
   DO_NOT_COMBINE,
   type AfterWriteNodeHookContext,
   type BeforeWriteNodeHookContext,
+  type DefaultPrintersOptions,
   type MappingInput,
   type NodePrinter,
+  type NodePrinterResult,
   type PrintOptions,
   type PrintResult,
   type PrinterContext,

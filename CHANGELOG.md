@@ -1,6 +1,14 @@
 # CHANGELOG
 
-## Unreleased
+## 0.9.x
+
+- Replace `defaultPrinters` with `getDefaultPrinters(options)`. Use
+  `excludeGeneratedTypeAnnotation(node)` to map just the binding when adding
+  an optional marker or a type annotation without source offsets.
+- Node printers can return `{ generatedStart?, generatedEnd? }` to override
+  either endpoint of the fallback mapping and the span in `afterWriteNode`.
+
+## 0.8.x
 
 - Replace `createExtraMapping` and positional `appendMapping`
   calls with `appendMapping({ sourceStart, sourceEnd, generatedStart, generatedEnd, data })`.

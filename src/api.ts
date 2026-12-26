@@ -157,10 +157,33 @@ export interface PrinterContext<Data = any> {
   appendMapping(mapping: MappingInput<Data>): void;
 }
 
+/** Absolute offsets for the node's fallback mapping and afterWriteNode hook. */
+export interface NodePrinterResult {
+  /** Defaults to the offset before the printer runs. */
+  generatedStart?: number;
+  /** Defaults to the offset after the printer runs. */
+  generatedEnd?: number;
+}
+
+export type Binding =
+  | AST.Identifier
+  | AST.ArrayPattern
+  | AST.ObjectPattern
+  | AST.RestElement;
+
+export interface DefaultPrintersOptions {
+  /**
+   * Map only the binding when printing a generated optional marker or
+   * "unranged" type annotation.
+   * @default () => false
+   */
+  excludeGeneratedTypeAnnotation?: (node: Binding) => boolean;
+}
+
 export type NodePrinter<Key extends AST_NODE_TYPES, Data> = (
   node: Extract<AST.Node, { type: Key }>,
   context: PrinterContext<Data>,
-) => void;
+) => void | NodePrinterResult;
 
 export type Printers<Data> = {
   [K in AST_NODE_TYPES]?: NodePrinter<K, Data>;

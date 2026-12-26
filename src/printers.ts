@@ -1,5 +1,11 @@
-import type { PrinterContext, Printers } from "./api.ts";
-import type { SourceRange } from "./mappings.ts";
+import type {
+  Binding,
+  DefaultPrintersOptions,
+  NodePrinterResult,
+  PrinterContext,
+  Printers,
+} from "./api.ts";
+import { getNodeRange, type SourceRange } from "./mappings.ts";
 import type { AST, AST_NODE_TYPES, Comment } from "./types.ts";
 
 /**
@@ -277,15 +283,13 @@ function commentNeedsNewline(comment: Comment): boolean {
 }
 
 // Printers
-export const defaultPrinters = {
+const sharedPrinters = {
   Program: printProgram,
-  Identifier: printIdentifier,
   PrivateIdentifier: printPrivateIdentifier,
   Literal: printLiteral,
   ExpressionStatement: printExpressionStatement,
   EmptyStatement: printEmptyStatement,
   VariableDeclaration: printVariableDeclaration,
-  VariableDeclarator: printVariableDeclarator,
   BlockStatement: printBlockStatement,
   ReturnStatement: printReturnStatement,
   ThrowStatement: printThrowStatement,
@@ -320,12 +324,9 @@ export const defaultPrinters = {
   ChainExpression: printChainExpression,
   MemberExpression: printMemberExpression,
   ObjectExpression: printObjectExpression,
-  ObjectPattern: printObjectPattern,
   ArrayExpression: printArrayExpression,
-  ArrayPattern: printArrayPattern,
   Property: printProperty,
   SpreadElement: printSpreadElement,
-  RestElement: printRestElement,
   AssignmentPattern: printAssignmentPattern,
   TemplateLiteral: printTemplateLiteral,
   TaggedTemplateExpression: printTaggedTemplateExpression,
@@ -427,6 +428,27 @@ export const defaultPrinters = {
   TSIntrinsicKeyword: printKeywordType,
 } satisfies Printers<unknown>;
 
+export function getDefaultPrinters(options: DefaultPrintersOptions = {}) {
+  function withTypeAnnotation<T extends Binding>(
+    printBody: (node: T, context: PrinterContext) => void,
+  ) {
+    return (node: T, context: PrinterContext) => {
+      const generatedStart = context.generatedOffset;
+      printBody(node, context);
+      return writeOptionalTypeAnnotation(node, context, options, generatedStart);
+    };
+  }
+
+  return {
+    ...sharedPrinters,
+    Identifier: withTypeAnnotation(printIdentifier),
+    ObjectPattern: withTypeAnnotation(printObjectPattern),
+    ArrayPattern: withTypeAnnotation(printArrayPattern),
+    RestElement: withTypeAnnotation(printRestElement),
+    VariableDeclarator: printVariableDeclarator.bind(null, options),
+  } satisfies Printers<unknown>;
+}
+
 // JS – Statements
 
 function printProgram(program: AST.Program, context: PrinterContext): void {
@@ -526,16 +548,22 @@ function printVariableDeclaration(
 }
 
 function printVariableDeclarator(
+  options: DefaultPrintersOptions,
   declarator: AST.VariableDeclarator,
   context: PrinterContext,
-): void {
+): void | NodePrinterResult {
   if (declarator.definite === true) {
+    const generatedStart = context.generatedOffset;
     context.write(declarator.id.name);
-    context.write("!");
-    writeOptionalTypeAnnotation(declarator.id, context);
-  } else {
-    context.writeNode(declarator.id);
+    return writeOptionalTypeAnnotation(
+      declarator.id,
+      context,
+      options,
+      generatedStart,
+      true,
+    );
   }
+  context.writeNode(declarator.id);
   if (declarator.init) {
     context.write(" = ");
     const needsParens = expectAssignmentExprNeedsParen(declarator.init);
@@ -824,7 +852,6 @@ function printIdentifier(
   context: PrinterContext,
 ): void {
   context.write(identifier.name);
-  writeOptionalTypeAnnotation(identifier, context);
 }
 
 function printPrivateIdentifier(
@@ -1130,7 +1157,6 @@ function printObjectPattern(
   context.write("{ ");
   context.writeNodeList(pattern.properties, ", ");
   context.write(" }");
-  writeOptionalTypeAnnotation(pattern, context);
 }
 
 function printArrayExpression(
@@ -1149,7 +1175,6 @@ function printArrayPattern(
   context.write("[");
   context.writeNodeList(pattern.elements, ", ");
   context.write("]");
-  writeOptionalTypeAnnotation(pattern, context);
 }
 
 function printProperty(
@@ -1235,7 +1260,6 @@ function printRestElement(
 ): void {
   context.write("...");
   context.writeNode(rest.argument);
-  writeOptionalTypeAnnotation(rest, context);
 }
 
 function printAssignmentPattern(
@@ -2678,14 +2702,29 @@ function printKeywordType(
 }
 
 function writeOptionalTypeAnnotation(
-  node: { optional?: boolean; typeAnnotation?: AST.Node | null },
+  node: Binding,
   context: PrinterContext,
-): void {
+  options: DefaultPrintersOptions,
+  generatedStart: number,
+  definite = false,
+): void | NodePrinterResult {
+  const generatedEnd = context.generatedOffset;
+  if (definite) {
+    context.write("!");
+  }
   if (node.optional === true) {
     context.write("?");
   }
   if (node.typeAnnotation) {
     context.writeNode(node.typeAnnotation);
+  }
+  if (
+    options.excludeGeneratedTypeAnnotation &&
+    (node.optional || node.typeAnnotation) &&
+    !(node.typeAnnotation && getNodeRange(node.typeAnnotation)) &&
+    options.excludeGeneratedTypeAnnotation(node)
+  ) {
+    return { generatedStart, generatedEnd };
   }
 }
 
