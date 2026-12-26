@@ -1052,7 +1052,7 @@ function printNewExpression(
   const parenRange =
     context.options.experimentalGetLeftParenSourceRange?.(expression);
   if (parenRange) {
-    context.writeMapped("(", parenRange.start, parenRange.end);
+    context.writeMapped("(", parenRange.start, parenRange.end, parenRange.data);
   } else {
     context.write("(");
   }

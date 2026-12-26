@@ -28,6 +28,9 @@ export interface MappingOperationContext {
   source: string;
   code: string;
 }
+export interface SourceRangeWithData<Data = unknown> extends SourceRange {
+  data?: Data;
+}
 
 export interface PrintOptionsBase<Data> {
   source: string;
@@ -79,7 +82,7 @@ export interface PrintOptionsBase<Data> {
    */
   experimentalGetLeftParenSourceRange?: (
     node: AST.CallExpression | AST.NewExpression,
-  ) => SourceRange | undefined;
+  ) => SourceRangeWithData<Data> | undefined;
   /**
    * Called before writing each node. Return `false` to skip writing the node entirely.
    */
