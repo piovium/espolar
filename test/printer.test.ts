@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   defaultCombineMapping,
   DO_NOT_COMBINE,
+  getDefaultPrinters,
   print,
   toVolarMapping,
   type Mapping,
@@ -379,6 +380,41 @@ describe("printer context API", () => {
 });
 
 describe("custom printers", () => {
+  it.each([
+    [{ generatedStart: 5 }, 5, 9],
+    [{ generatedEnd: 8 }, 4, 8],
+    [{ generatedStart: 5, generatedEnd: 8 }, 5, 8],
+  ] as const)("uses offsets %o for mappings and hooks", (offsets, start, end) => {
+    const source = "x = foo;";
+    const seen: number[][] = [];
+    const { code, mappings } = print(parse(source).body[0], {
+      source,
+      isUntouched: () => false,
+      printers: {
+        Identifier(node, ctx) {
+          if (node.name !== "foo") {
+            ctx.write(node.name);
+            return;
+          }
+          ctx.write(`(${node.name})`);
+          return offsets;
+        },
+      },
+      afterWriteNode({ node, generatedStart, generatedEnd, context }) {
+        if (node.type === "Identifier" && node.name === "foo") {
+          seen.push([generatedStart, generatedEnd, context.generatedOffset]);
+        }
+      },
+    });
+
+    expect(code).toBe("x = (foo);");
+    expect(mappings).toMatchObject([
+      { sourceStart: 0, sourceEnd: 1, generatedStart: 0, generatedEnd: 1 },
+      { sourceStart: 4, sourceEnd: 7, generatedStart: start, generatedEnd: end },
+    ]);
+    expect(seen).toEqual([[start, end, 9]]);
+  });
+
   it("supports custom printers with mapping data", () => {
     const source = "const value = 1;";
     const ast = parse(source);
@@ -1606,6 +1642,151 @@ describe("appendMapping", () => {
         generatedEnd: 2,
         data: { label: "extra" },
       },
+    ]);
+  });
+});
+
+describe("getDefaultPrinters", () => {
+  const printers = getDefaultPrinters({
+    excludeGeneratedTypeAnnotation: () => true,
+  });
+  const typeAnnotation = {
+    type: "TSTypeAnnotation",
+    typeAnnotation: {
+      type: "TSTypeReference",
+      typeName: { type: "Identifier", name: "Bar" },
+    },
+  };
+
+  it("maps only the selected binding when adding a type", () => {
+    const source = "let foo, baz;";
+    const declaration = parse(source).body[0] as AST.VariableDeclaration;
+    const [foo, baz] = declaration.declarations;
+    Object.assign(foo.id, { typeAnnotation });
+    Object.assign(baz.id, { typeAnnotation });
+
+    const { code, mappings } = print<string>(declaration, {
+      source,
+      isUntouched: () => false,
+      printers: getDefaultPrinters({
+        excludeGeneratedTypeAnnotation: (node) => node === foo.id,
+      }),
+      getMappingData: (node) => (node === foo.id ? "foo" : "other"),
+    });
+
+    expect(code).toBe("let foo: Bar, baz: Bar;");
+    expect(mappings).toEqual([
+      {
+        sourceStart: 4,
+        sourceEnd: 7,
+        generatedStart: 4,
+        generatedEnd: 7,
+        data: "foo",
+      },
+      {
+        sourceStart: 9,
+        sourceEnd: 12,
+        generatedStart: 14,
+        generatedEnd: 22,
+        data: "other",
+      },
+    ]);
+  });
+
+  it("keeps a separate mapping for a type reused in a generated annotation", () => {
+    const source = "let foo; type T = Bar;";
+    const [declaration, alias] = parse(source).body;
+    const { id } = (declaration as AST.VariableDeclaration).declarations[0];
+    Object.assign(id, {
+      typeAnnotation: {
+        type: "TSTypeAnnotation",
+        typeAnnotation: (alias as AST.TSTypeAliasDeclaration).typeAnnotation,
+      },
+    });
+    const { code, mappings } = print(declaration, {
+      source,
+      isUntouched: () => false,
+      printers,
+    });
+    expect(code).toBe("let foo: Bar;");
+    expect(mappings).toMatchObject([
+      { sourceStart: 4, sourceEnd: 7, generatedStart: 4, generatedEnd: 7 },
+      { sourceStart: 18, sourceEnd: 21, generatedStart: 9, generatedEnd: 12 },
+    ]);
+  });
+
+  it("excludes a generated optional marker only when enabled", () => {
+    const source = "function f(foo) {}";
+    const fn = parse(source).body[0] as AST.FunctionDeclaration;
+    const id = fn.params[0] as AST.Identifier;
+    id.optional = true;
+    const options = { source, isUntouched: () => false };
+    expect(print(id, options).mappings).toMatchObject([{ generatedEnd: 4 }]);
+
+    const { code, mappings } = print(id, { ...options, printers });
+    expect(code).toBe("foo?");
+    expect(mappings).toMatchObject([
+      { sourceStart: 11, sourceEnd: 14, generatedStart: 0, generatedEnd: 3 },
+    ]);
+  });
+
+  it("keeps the full span for an annotation with source offsets", () => {
+    const source = "function f(foo?: Bar) {}";
+    const fn = parse(source).body[0] as AST.FunctionDeclaration;
+    const id = fn.params[0];
+    const spans: [number, number][] = [];
+    const { code } = print(id, {
+      source,
+      isUntouched: () => false,
+      printers,
+      afterWriteNode({ node, generatedStart, generatedEnd }) {
+        if (node === id) {
+          spans.push([generatedStart, generatedEnd]);
+        }
+      },
+    });
+    expect(code).toBe("foo?: Bar");
+    expect(spans).toEqual([[0, code.length]]);
+  });
+
+  it("reports the body of patterns and rest elements with generated types", () => {
+    const source = "function f({ a }, [b], ...c) {}";
+    const fn = parse(source).body[0] as AST.FunctionDeclaration;
+    for (const param of fn.params) {
+      Object.assign(param, { typeAnnotation });
+    }
+    const spans: [number, number][] = [];
+    const { code } = print(fn, {
+      source,
+      isUntouched: () => false,
+      printers,
+      afterWriteNode({ node, generatedStart, generatedEnd }) {
+        if (fn.params.some((param) => param === node)) {
+          spans.push([generatedStart, generatedEnd]);
+        }
+      },
+    });
+    expect(spans.map(([start, end]) => code.slice(start, end))).toEqual([
+      "{ a }",
+      "[b]",
+      "...c",
+    ]);
+  });
+
+  it("excludes the definite assignment assertion with a generated type", () => {
+    const source = "let foo;";
+    const declaration = parse(source).body[0] as AST.VariableDeclaration;
+    const declarator = declaration.declarations[0];
+    Object.assign(declarator, { definite: true });
+    Object.assign(declarator.id, { typeAnnotation });
+    const { code, mappings } = print(declaration, {
+      source,
+      isUntouched: () => false,
+      printers,
+    });
+    expect(code).toBe("let foo!: Bar;");
+    expect(mappings).toMatchObject([
+      { sourceStart: 4, sourceEnd: 7, generatedStart: 4, generatedEnd: 7 },
     ]);
   });
 });

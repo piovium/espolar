@@ -60,6 +60,12 @@ const result = print(ast, {
 });
 ```
 
+A printer may return `{ generatedStart?, generatedEnd? }` to override the
+generated span used for the node's fallback mapping and `afterWriteNode`.
+Both offsets are absolute. Omit either endpoint to use the corresponding
+boundary of the printer's output. Returning a span leaves the text and
+`ctx.generatedOffset` unchanged.
+
 ### Custom mapping data
 
 ```ts

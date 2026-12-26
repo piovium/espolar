@@ -1,17 +1,18 @@
 import type {
   MappingInput,
   NodePrinter,
+  NodePrinterResult,
   PrintOptions,
   PrintResult,
   PrinterContext,
   Printers,
 } from "./api.ts";
 import {
-  defaultPrinters,
+  getDefaultPrinters,
   expectAssignmentExprNeedsParen,
   writeComment,
 } from "./printers.ts";
-import type { AST, AST_NODE_TYPES, Comment, NodeLike } from "./types.ts";
+import type { AST, AST_NODE_TYPES, NodeLike } from "./types.ts";
 import {
   getNodeRange,
   finalizeMappings,
@@ -51,6 +52,8 @@ export function defaultIsUntouched(node: AST.Node): boolean | SourceRange {
   return getNodeRange(node) || false;
 }
 
+const builtInPrinters = getDefaultPrinters();
+
 function createPrinterContext<Data>(
   options: PrintOptions<Data>,
 ): InternalPrinterContext {
@@ -61,7 +64,7 @@ function createPrinterContext<Data>(
   const isUntouched = options.isUntouched ?? defaultIsUntouched;
   const getMappingData = options.getMappingData ?? ((): any => undefined);
   const printers: Printers<Data> = {
-    ...defaultPrinters,
+    ...builtInPrinters,
     ...options.printers,
   };
 
@@ -141,8 +144,9 @@ function createPrinterContext<Data>(
         }
       }
 
-      const generatedStart = generatedOffset;
-
+      const nodeStart = generatedOffset;
+      const firstMappingIdx = mappings.length;
+      let result: NodePrinterResult | void = undefined;
       if (untouched) {
         const sourceRange = untouched === true ? range : untouched;
         if (!sourceRange) {
@@ -162,10 +166,11 @@ function createPrinterContext<Data>(
         if (!printer) {
           throw new Error(`No printer registered for node type ${node.type}`);
         }
-        printer(node, context);
+        result = printer(node, context);
       }
 
-      const generatedEnd = generatedOffset;
+      const generatedStart = result?.generatedStart ?? nodeStart;
+      const generatedEnd = result?.generatedEnd ?? generatedOffset;
 
       if (printComments && !writeOpt.noTrailingComment) {
         const trailingComments = options.getTrailingComments?.(node);
@@ -176,10 +181,20 @@ function createPrinterContext<Data>(
         }
       }
 
-      // If children nodes don't emit any mapping but the parent node itself
-      // can produce mapping, add that mapping
-      const lastMappingGeneratedEnd = mappings.at(-1)?.generatedEnd ?? 0;
-      if (range && lastMappingGeneratedEnd <= generatedStart) {
+      // Mappings in an excluded suffix don't cover the node's selected span.
+      let lastMappingIdx = mappings.length - 1;
+      if (result?.generatedEnd !== undefined) {
+        while (
+          lastMappingIdx >= firstMappingIdx &&
+          mappings[lastMappingIdx].generatedStart >= generatedEnd
+        ) {
+          lastMappingIdx--;
+        }
+      }
+      if (
+        range &&
+        (mappings[lastMappingIdx]?.generatedEnd ?? 0) <= generatedStart
+      ) {
         mappings.push({
           sourceStart: range.start,
           sourceEnd: range.end,
@@ -194,9 +209,10 @@ function createPrinterContext<Data>(
           node,
           range,
           isUntouched: untouched,
-          generatedOffset: generatedStart,
+          generatedOffset: nodeStart,
           generatedStart,
-          generatedEnd: generatedOffset,
+          // recompute generateEnd because of trailing comments
+          generatedEnd: result?.generatedEnd ?? generatedOffset,
           context: context as PrinterContext<Data>,
         });
       }
