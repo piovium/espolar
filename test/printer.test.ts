@@ -806,6 +806,53 @@ const x = 1;`;
       expect(result.code).toBe("a;\nconst untouched = 2;");
     });
   });
+  
+  // Acorn does not parse phase modifiers yet.
+  it.each([
+    ["defer", "* as mod"],
+    ["source", "mod"],
+  ])("preserves the %s phase on static and dynamic imports", (phase, spec) => {
+    const declaration = {
+      ...parse(`import ${spec} from "pkg";`).body[0],
+      phase,
+    };
+    const expression = {
+      type: "ImportExpression",
+      phase,
+      source: { type: "Literal", value: "pkg" },
+    };
+    const options = { source: "", isUntouched: () => false };
+    expect(print(declaration, options).code).toBe(
+      `import ${phase} ${spec} from "pkg";`,
+    );
+    expect(print(expression, options).code).toBe(`import.${phase}("pkg")`);
+  });
+});
+
+it("prints the abstract modifier of a TSESTree accessor", () => {
+  const node = {
+    type: "TSAbstractAccessorProperty",
+    accessibility: "protected",
+    key: { type: "Identifier", name: "foo" },
+    typeAnnotation: {
+      type: "TSTypeAnnotation",
+      typeAnnotation: { type: "TSNumberKeyword" },
+    },
+  };
+  expect(print(node, { source: "" }).code).toBe(
+    "protected abstract accessor foo: number;",
+  );
+});
+
+it.each([
+  "using x = foo();",
+  "await using x = foo();",
+  "for (using x of xs) {}",
+  "for await (await using x of xs) {}",
+  "for (using x = foo(); ; ) {}",
+])("reprints explicit resource management syntax: %s", (source) => {
+  const result = print(parse(source), { source, isUntouched: () => false });
+  expect(result.code).toBe(source);
 });
 
 it("structurally prints all JavaScript syntax preserving semantics", () => {
@@ -977,10 +1024,16 @@ it("structurally prints all JavaScript syntax preserving semantics", () => {
     // imports (all forms, must be at top level)
     "import { impX } from 'modA';",
     "import impY from 'modB';",
-    "import * as ns from 'modC';",
+    "import * as ns0 from 'modC';",
     "import impZ, { a as b } from 'modD';",
     "import 'modE';",
+    'import data from "./x.json" with { type: "json", "x-mode": "raw" };',
+    'import "./x.json" with { type: "json" };',
+    'import a, * as ns1 from "pkg";',
+    'import((a, b), (c, d));',
+    'import { "a-b" as x } from "pkg";',
     "const dynImp = import('modF');",
+    'const dynImpAttr = import("./x.json", { with: { type: "json" } });',
     "",
     // exports
     "const localA = 1;",
@@ -989,6 +1042,12 @@ it("structurally prints all JavaScript syntax preserving semantics", () => {
     "export default 42;",
     "export * from 'modH';",
     "export * as ns2 from 'modI';",
+    'export { default as data } from "./x.json" with { type: "json" };',
+    'export * from "pkg" with { mode: "a" };',
+    'export * as ns3 from "pkg" with { mode: "a" };',
+    'export { x as "a-b" } from "pkg";',
+    'export { "a-b" as x } from "pkg";',
+    'export { "a-b" as "c-d" } from "pkg";',
   ].join("\n");
 
   const ast = parse(source);
@@ -1013,6 +1072,9 @@ it("structurally prints all TypeScript syntax preserving semantics", () => {
     "import type * as nsT from 'f';",
     "import X = require('g');",
     "import X2 = Y.Z;",
+    'import type {} from "pkg";',
+    'import type XType = require("pkg");',
+    'type F = typeof import("pkg").foo<string>;',
     "const dynImp = import('h');",
     "",
     "export type { T2 } from 'j';",
@@ -1022,6 +1084,8 @@ it("structurally prints all TypeScript syntax preserving semantics", () => {
     "export = expr;",
     "export as namespace NS;",
     "export type * as tns from 'm';",
+    'export type T = import("pkg").Foo<number>;',
+    "export interface A {}",
     "",
     // type aliases
     "type Box<T> = { value: T; foo: (string | null) };",

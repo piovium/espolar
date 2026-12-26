@@ -333,7 +333,7 @@ const sharedPrinters = {
   ThisExpression: printThisExpression,
   Super: printSuper,
   MetaProperty: printMetaProperty,
-  // @ts-expect-error acorn-typescript compat (ParenthesizedExpression is not in TSESTree types)
+  // acorn-typescript compat (ParenthesizedExpression is not in TSESTree types)
   ParenthesizedExpression: printParenthesizedExpression,
   ClassDeclaration: printClassDeclaration,
   ClassExpression: printClassExpression,
@@ -345,9 +345,11 @@ const sharedPrinters = {
   Decorator: printDecorator,
 
   ImportDeclaration: printImportDeclaration,
+  ImportAttribute: printImportAttribute,
   ImportExpression: printImportExpression,
   ImportSpecifier: printImportSpecifier,
   ImportDefaultSpecifier: printImportDefaultSpecifier,
+  ImportNamespaceSpecifier: printImportNamespaceSpecifier,
   ExportNamedDeclaration: printExportNamedDeclaration,
   ExportDefaultDeclaration: printExportDefaultDeclaration,
   ExportAllDeclaration: printExportAllDeclaration,
@@ -426,7 +428,30 @@ const sharedPrinters = {
   TSSymbolKeyword: printKeywordType,
   TSBigIntKeyword: printKeywordType,
   TSIntrinsicKeyword: printKeywordType,
-} satisfies Printers<unknown>;
+};
+
+// Keep user overrides partial, but require a default for every supported node.
+type DefaultPrinters = Required<
+  Omit<
+    Printers<unknown>,
+    | `JSX${string}`
+    // Printed by their parent nodes.
+    | "CatchClause"
+    | "TemplateElement"
+    | "TSEmptyBodyFunctionExpression"
+    | "TSEnumBody"
+    // Modifiers are printed from flags on declarations.
+    | "TSAbstractKeyword"
+    | "TSAsyncKeyword"
+    | "TSDeclareKeyword"
+    | "TSExportKeyword"
+    | "TSPrivateKeyword"
+    | "TSProtectedKeyword"
+    | "TSPublicKeyword"
+    | "TSReadonlyKeyword"
+    | "TSStaticKeyword"
+  >
+>;
 
 export function getDefaultPrinters(options: DefaultPrintersOptions = {}) {
   function withTypeAnnotation<T extends Binding>(
@@ -446,7 +471,7 @@ export function getDefaultPrinters(options: DefaultPrintersOptions = {}) {
     ArrayPattern: withTypeAnnotation(printArrayPattern),
     RestElement: withTypeAnnotation(printRestElement),
     VariableDeclarator: printVariableDeclarator.bind(null, options),
-  } satisfies Printers<unknown>;
+  } satisfies DefaultPrinters;
 }
 
 // JS – Statements
@@ -1609,14 +1634,15 @@ function printPropertyDefinition(
       context.writeNode(d);
     }
   }
+  if (node.accessibility) {
+    context.write(node.accessibility + " ");
+  }
   if (
     node.type === "TSAbstractPropertyDefinition" ||
+    node.type === "TSAbstractAccessorProperty" ||
     ("abstract" in node && node.abstract === true)
   ) {
     context.write("abstract ");
-  }
-  if (node.accessibility) {
-    context.write(node.accessibility + " ");
   }
   if (node.static === true) {
     context.write("static ");
@@ -1711,6 +1737,30 @@ function printMethodDefinition(
 
 // JS – Imports / Exports
 
+function printImportAttribute(
+  node: AST.ImportAttribute,
+  context: PrinterContext,
+): void {
+  context.writeNode(node.key);
+  context.write(": ");
+  context.writeNode(node.value);
+}
+
+function writeModuleSource(
+  node:
+    | AST.ImportDeclaration
+    | AST.ExportNamedDeclaration
+    | AST.ExportAllDeclaration,
+  context: PrinterContext,
+): void {
+  context.writeNode(node.source);
+  if (node.attributes?.length) {
+    context.write(" with { ");
+    context.writeNodeList(node.attributes, ", ");
+    context.write(" }");
+  }
+}
+
 function printImportDeclaration(
   node: AST.ImportDeclaration,
   context: PrinterContext,
@@ -1718,60 +1768,28 @@ function printImportDeclaration(
   context.write("import ");
   if (node.importKind === "type") {
     context.write("type ");
+  } else if (node.phase) {
+    context.write(node.phase + " ");
   }
 
-  const specifiers = node.specifiers;
-  if (specifiers.length === 0) {
-    context.writeNode(node.source);
-    context.write(";");
-    return;
-  }
-
-  let wroteDefault = false;
-
-  for (const s of specifiers) {
-    if (s.type === "ImportDefaultSpecifier") {
-      context.writeNode(s);
-      wroteDefault = true;
+  const { specifiers } = node;
+  if (specifiers.length) {
+    const named = specifiers.filter((s) => s.type === "ImportSpecifier");
+    const unbraced = specifiers.filter((s) => s.type !== "ImportSpecifier");
+    context.writeNodeList(unbraced, ", ");
+    if (named.length) {
+      if (unbraced.length) {
+        context.write(", ");
+      }
+      context.write("{ ");
+      context.writeNodeList(named, ", ");
+      context.write(" }");
     }
+    context.write(" from ");
+  } else if (node.importKind === "type") {
+    context.write("{} from ");
   }
-
-  let namespaceSpec: AST.ImportNamespaceSpecifier | undefined;
-  const namedSpecs: AST.ImportSpecifier[] = [];
-
-  for (const s of specifiers) {
-    if (s.type === "ImportNamespaceSpecifier") {
-      namespaceSpec = s;
-    } else if (s.type === "ImportSpecifier") {
-      namedSpecs.push(s);
-    }
-  }
-
-  if (namespaceSpec) {
-    if (wroteDefault) {
-      context.write(", ");
-    }
-    context.write("* as ");
-    context.writeNode(namespaceSpec.local);
-  }
-
-  if (namedSpecs.length > 0) {
-    if (wroteDefault || namespaceSpec) {
-      context.write(", ");
-    }
-    context.write("{ ");
-    context.writeNodeList(namedSpecs, ", ");
-    context.write(" }");
-  }
-
-  context.write(" from ");
-  context.writeNode(node.source);
-
-  if (node.attributes && node.attributes.length > 0) {
-    context.write(" with { ");
-    context.writeNodeList(node.attributes, ", ");
-    context.write(" }");
-  }
+  writeModuleSource(node, context);
   context.write(";");
 }
 
@@ -1779,13 +1797,20 @@ function printImportExpression(
   node: AST.ImportExpression,
   context: PrinterContext,
 ): void {
-  context.write("import(");
-  context.writeNode(node.source);
-  if (node.options) {
-    context.write(", ");
-    context.writeNode(node.options);
-  }
+  context.write(node.phase ? `import.${node.phase}(` : "import(");
+  const options = node.options ?? node.arguments?.[0];
+  context.writeExpressionListWithCommaSep(
+    options ? [node.source, options] : [node.source],
+  );
   context.write(")");
+}
+
+function printImportNamespaceSpecifier(
+  node: AST.ImportNamespaceSpecifier,
+  context: PrinterContext,
+): void {
+  context.write("* as ");
+  context.writeNode(node.local);
 }
 
 function printImportDefaultSpecifier(
@@ -1803,8 +1828,7 @@ function printImportSpecifier(
     context.write("type ");
   }
   if (
-    node.local.type === "Identifier" &&
-    node.imported.type === "Identifier" &&
+    node.imported.type === "Literal" ||
     node.local.name !== node.imported.name
   ) {
     context.writeNode(node.imported);
@@ -1826,23 +1850,9 @@ function printExportNamedDeclaration(
       }
       decl = rest as typeof decl;
     }
+    // The declaration owns its keywords (including "type") and terminator.
     context.write("export ");
-    if (node.exportKind === "type") {
-      context.write("type ");
-    }
     context.writeNode(decl);
-    if (
-      decl.type !== "FunctionDeclaration" &&
-      decl.type !== "ClassDeclaration" &&
-      decl.type !== "VariableDeclaration" &&
-      decl.type !== "TSModuleDeclaration" &&
-      decl.type !== "TSEnumDeclaration" &&
-      decl.type !== "TSTypeAliasDeclaration" &&
-      decl.type !== "TSInterfaceDeclaration" &&
-      decl.type !== "TSDeclareFunction"
-    ) {
-      context.write(";");
-    }
     return;
   }
 
@@ -1856,7 +1866,7 @@ function printExportNamedDeclaration(
 
   if (node.source) {
     context.write(" from ");
-    context.writeNode(node.source);
+    writeModuleSource(node, context);
   }
   context.write(";");
 }
@@ -1895,7 +1905,7 @@ function printExportAllDeclaration(
     context.write(" ");
   }
   context.write("from ");
-  context.writeNode(node.source);
+  writeModuleSource(node, context);
   context.write(";");
 }
 
@@ -1908,8 +1918,8 @@ function printExportSpecifier(
   }
   context.writeNode(node.local);
   if (
-    node.local.type === "Identifier" &&
-    node.exported.type === "Identifier" &&
+    node.local.type === "Literal" ||
+    node.exported.type === "Literal" ||
     node.local.name !== node.exported.name
   ) {
     context.write(" as ");
@@ -2504,19 +2514,27 @@ function printTSImportType(
   context: PrinterContext,
 ): void {
   context.write("import(");
-  context.writeNode(node.argument);
+  context.writeNode(node.source ?? node.argument);
+  if (node.options) {
+    context.write(", ");
+    context.writeNode(node.options);
+  }
   context.write(")");
   if (node.qualifier) {
     context.write(".");
     context.writeNode(node.qualifier);
   }
+  context.writeNode(node.typeArguments);
 }
 
 function printTSImportEqualsDeclaration(
   node: AST.TSImportEqualsDeclaration,
   context: PrinterContext,
 ): void {
-  context.write("import ");
+  if (node.isExport === true) {
+    context.write("export ");
+  }
+  context.write(node.importKind === "type" ? "import type " : "import ");
   context.writeNode(node.id);
   context.write(" = ");
   context.writeNode(node.moduleReference);

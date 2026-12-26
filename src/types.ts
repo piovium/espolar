@@ -5,6 +5,18 @@ declare module "@typescript-eslint/types" {
       end?: number;
     }
 
+    // @sveltejs/acorn-typescript stores the dynamic import options here.
+    export interface ImportExpression {
+      arguments?: Expression[];
+    }
+
+    // Babel v7-, uses isExport instead of ExportNamedDeclaration
+    interface BabelTSImportEqualsDeclarationBase {
+      isExport?: boolean;
+    }
+    export interface TSImportEqualsNamespaceDeclaration extends BabelTSImportEqualsDeclarationBase {}
+    export interface TSImportEqualsRequireDeclaration extends BabelTSImportEqualsDeclarationBase {}
+
     // https://github.com/sveltejs/acorn-typescript/issues/7
     // @sveltejs/acorn-typescript have slightly different AST structure
     // for TSFunctionType and TSMethodSignature. Augment them.
