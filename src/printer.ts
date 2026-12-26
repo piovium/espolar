@@ -211,7 +211,8 @@ function createPrinterContext<Data>(
           isUntouched: untouched,
           generatedOffset: nodeStart,
           generatedStart,
-          generatedEnd,
+          // recompute generateEnd because of trailing comments
+          generatedEnd: result?.generatedEnd ?? generatedOffset,
           context: context as PrinterContext<Data>,
         });
       }
