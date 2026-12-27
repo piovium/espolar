@@ -5,10 +5,10 @@ ESTree-compatible AST printer designed for JavaScript/TypeScript language toolin
 ## Features
 
 - **Source preservation** — untouched nodes (configurable) are printed verbatim from the original source, preserving whitespace, comments, formatting, and ASI safety.
-- **Source mappings** — records source and generated ranges, with configurable merging and an adapter for Volar.js.
+- **Source mappings** — records source and generated ranges, with configurable merging and adapters for Source Map V3 and Volar.js.
 - **Full TypeScript support** — handles all `@typescript-eslint/types` AST node types (TSESTree), compatible with acorn-typescript parsed ASTs.
 - **Extensible** — every aspect is customizable: untouched detection, mapping data, comments injection, printer overrides per node type.
-- **Zero runtime dependencies** — keeps the library minimal, only 10 kB gzipped.
+- **Zero runtime dependencies** — about 12 kB gzipped.
 
 ## Install
 
@@ -40,6 +40,31 @@ console.log(result.code);
 console.log(result.mappings); // espolar ranges
 const volarMappings = result.mappings.map(toVolarMapping);
 ```
+
+### Source Map V3
+
+Pass the print result and the same original text to `toSourceMap`.
+It returns a `SourceMap` instance from `magic-string`.
+
+```ts
+import { toSourceMap } from "espolar";
+
+const map = toSourceMap(result, {
+  source,
+  sourceFile: "input.ts",
+  file: "output.js",
+});
+const mapJSON = map.toString();
+```
+
+`sourceFile` identifies the original file. The generated filename `file` is
+optional. Set `includeContent: false` to omit `sourcesContent`.
+
+Equal-length ranges map each UTF-16 column to its corresponding source
+position. Other ranges point to their source start on each generated line.
+Generated gaps stay unmapped. For overlaps, the latest start wins, then
+the shortest range, then the first input mapping. Empty generated ranges
+and custom mapping data are ignored.
 
 ### Custom printer
 
@@ -139,6 +164,7 @@ Main entry point. Returns `PrintResult<Data>`.
 | `afterWriteNode`                | `(context) => void `               | Hooks executed after writing a node                                                        |
 | `getLeadingComments`            | `(node) => Comment[] \| undefined` | Return comments to print before a touched node                                             |
 | `getTrailingComments`           | `(node) => Comment[] \| undefined` | Return comments to print after a touched node                                              |
+| `preserveSourceGaps`           | `boolean`                          | Preserve source boundary gaps instead of plain `\n` (default `true`) |
 | `printCommentsOnUntouchedNodes` | `boolean`                          | Print comments on untouched nodes when gaps cannot preserve them                 |
 
 #### `PrintResult<Data>`
@@ -262,6 +288,7 @@ for a node. Filtering happens after that decision.
 | `defaultCombineMapping`     | Combine mappings with strictly equal data |
 | `DO_NOT_COMBINE`            | Keep adjacent mappings separate      |
 | `toVolarMapping`            | Convert one range to a Volar.js mapping |
+| `toSourceMap`               | Convert a print result to a Source Map V3 object |
 
 ## Architecture
 

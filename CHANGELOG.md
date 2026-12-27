@@ -2,6 +2,10 @@
 
 ## 0.9.x
 
+- Add `toSourceMap(result, { source, sourceFile, file })` to generate a
+  Source Map V3 object from a print result.
+- Set `preserveSourceGaps: false` to make `writeNodeListWithNewLineSep`
+  skip source gaps at list boundaries and join nodes with a single newline.
 - Replace `defaultPrinters` with `getDefaultPrinters(options)`. Use
   `excludeGeneratedTypeAnnotation(node)` to map just the binding when adding
   an optional marker or a type annotation without source offsets.

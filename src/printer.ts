@@ -9,7 +9,7 @@ import type {
 } from "./api.ts";
 import {
   getDefaultPrinters,
-  expectAssignmentExprNeedsParen,
+  writeAssignmentExpression,
   writeComment,
 } from "./printers.ts";
 import type { AST, AST_NODE_TYPES, NodeLike } from "./types.ts";
@@ -218,47 +218,29 @@ function createPrinterContext<Data>(
       }
     },
     writeNodeList(nodes, separator) {
-      let needsSeparator = false;
-      for (const node of nodes) {
-        if (!node) {
-          if (needsSeparator) {
-            context.write(separator);
-          }
-          continue;
-        }
-
-        if (needsSeparator) {
+      for (let i = 0; i < nodes.length; i++) {
+        if (i > 0) {
           context.write(separator);
         }
-        context.writeNode(node);
-        needsSeparator = true;
+        context.writeNode(nodes[i]);
       }
     },
     writeExpressionListWithCommaSep(nodes) {
-      let needsSeparator = false;
-      for (const node of nodes) {
-        if (!node) {
-          if (needsSeparator) {
-            context.write(", ");
-          }
-          continue;
-        }
-
-        if (needsSeparator) {
+      for (let i = 0; i < nodes.length; i++) {
+        if (i > 0) {
           context.write(", ");
         }
-        const needsParens = expectAssignmentExprNeedsParen(node);
-        if (needsParens) {
-          context.write("(");
-          context.writeNode(node);
-          context.write(")");
-        } else {
-          context.writeNode(node);
+        const node = nodes[i];
+        if (!node) {
+          continue;
         }
-        needsSeparator = true;
+        writeAssignmentExpression(node, context);
       }
     },
     writeNodeListWithNewLineSep(nodes, parentRange) {
+      if (options.preserveSourceGaps === false) {
+        return context.writeNodeList(nodes, "\n");
+      }
       let lastRangeEnd: number | undefined;
       let trailingSepEnd: number | undefined;
       if (parentRange) {

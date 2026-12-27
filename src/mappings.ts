@@ -1,4 +1,3 @@
-import type { Mapping as VolarMapping } from "@volar/source-map";
 import type { AST } from "./types.ts";
 import {
   DO_NOT_COMBINE,
@@ -111,19 +110,4 @@ function canMerge(left: Mapping, right: Mapping): boolean {
     left.sourceEnd === right.sourceStart &&
     left.generatedEnd === right.generatedStart
   );
-}
-
-export function toVolarMapping<Data>(
-  mapping: Mapping<Data>,
-): VolarMapping<Data> {
-  const sourceLength = mapping.sourceEnd - mapping.sourceStart;
-  const generatedLength = mapping.generatedEnd - mapping.generatedStart;
-  return {
-    sourceOffsets: [mapping.sourceStart],
-    generatedOffsets: [mapping.generatedStart],
-    lengths: [sourceLength],
-    generatedLengths:
-      generatedLength !== sourceLength ? [generatedLength] : undefined,
-    data: mapping.data,
-  };
 }

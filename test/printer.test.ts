@@ -125,6 +125,21 @@ describe("untouched preservation", () => {
     ]);
   });
 
+  it("can skip source gaps around and between untouched statements", () => {
+    const source = "/* start */ const a=1;\n\n/* gap */ const b=2; // end";
+    const ast = parse(source);
+    const result = print(ast, {
+      source,
+      isUntouched: (node) => node !== ast,
+      preserveSourceGaps: false,
+    });
+
+    expect(result.code).toBe("const a=1;\nconst b=2;");
+    expect(
+      result.mappings.map((m) => source.slice(m.sourceStart, m.sourceEnd)),
+    ).toEqual(["const a=1;", "const b=2;"]);
+  });
+
   it("supports custom untouched detection", () => {
     const source = "const untouched = 1;\nconst regenerated = 2;";
     const ast = parse(source);
@@ -855,6 +870,20 @@ it.each([
   expect(result.code).toBe(source);
 });
 
+it.each([
+  "[]",
+  "[,]",
+  "[,,]",
+  "[,,a]",
+  "[a,,b]",
+  "[a,,]",
+  "[,a,,b,,,]",
+])("preserves holes in array literals and patterns for %s", (array) => {
+  const source = `const ${array} = ${array};`;
+  const { code } = print(parse(source), { source, isUntouched: () => false });
+  expect(code.replaceAll(" ", "")).toBe(source.replaceAll(" ", ""));
+});
+
 it("structurally prints all JavaScript syntax preserving semantics", () => {
   const source = [
     // declarations
@@ -1399,6 +1428,25 @@ it("precedence parenthesization", () => {
   });
 
   expect(result.code).toMatchSnapshot();
+});
+
+it.each([
+  "flag ? (a, b) : (c, d);",
+  "const obj = { [(a, b)]: (c, d), [(e, f)]() {} };",
+  "const { x = (a, b) } = obj;",
+  "function f(x = (a, b)) {}",
+  "class C { [(a, b)] = (c, d); [(e, f)]() {} }",
+  "for (const x of (a, b)) {}",
+  "export default (a, b);",
+  "enum E { X = (a, b) }",
+  "type T = { [(a, b)]: number; [(c, d)](): void; };",
+  "export = (a, b);",
+  "(a, b), (c, d);",
+  "a, b;",
+  "obj[a, b];",
+])("preserves sequence expression grouping in %s", (source) => {
+  const { code } = print(parse(source), { source, isUntouched: () => false });
+  expect(code).toBe(source);
 });
 
 it("preserves parens around let[a] assignment in script mode", () => {

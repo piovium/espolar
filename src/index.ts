@@ -15,7 +15,12 @@ export {
 export type { AST, NodeLike, Comment } from "./types.ts";
 export {
   defaultCombineMapping,
-  toVolarMapping,
   type Mapping,
   type SourceRange,
 } from "./mappings.ts";
+export {
+  toSourceMap,
+  type SourceMapOptions,
+  type SourceMap,
+} from "./source-map.ts";
+export { toVolarMapping, type VolarMapping } from "./volar.ts";

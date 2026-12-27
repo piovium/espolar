@@ -63,6 +63,12 @@ export interface PrintOptionsBase<Data> {
     right: Readonly<Mapping<Data>>,
   ) => NoInfer<Data> | typeof DO_NOT_COMBINE;
   printers?: Printers<Data>;
+  /**
+   * Preserve source gaps between nodes and at list boundaries in
+   * `writeNodeListWithNewLineSep`. Set to false to join nodes with "\n".
+   * @default true
+   */
+  preserveSourceGaps?: boolean;
   getLeadingComments?: (node: AST.Node) => Comment[] | undefined;
   getTrailingComments?: (node: AST.Node) => Comment[] | undefined;
   /**
@@ -139,13 +145,8 @@ export interface PrinterContext<Data = any> {
     nodes: readonly (AST.Expression | AST.SpreadElement | null)[],
   ): void;
   /**
-   * Write `nodes` with "newline" separator, but if for node either:
-   * - it is the first or the last node, ranged, and `listRange` is also provided,
-   * - two adjacent nodes are both ranged,
-   * Then the source text ranging between the two adjacent nodes/boundaries will be preserved 
-   * instead of printing a newline character.
-   * @param nodes 
-   * @param lastRangeEnd 
+   * Join nodes with newlines. Unless `preserveSourceGaps` is false, copy
+   * available source gaps between ranged nodes and at the edges of `listRange`.
    */
   writeNodeListWithNewLineSep(
     nodes: readonly (AST.ProgramStatement | AST.ClassElement)[],

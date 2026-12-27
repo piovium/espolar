@@ -71,7 +71,6 @@ const EXPRESSIONS_PRECEDENCE = {
   ConditionalExpression: 2,
   YieldExpression: 2,
   ArrowFunctionExpression: 2,
-  SpreadElement: 2,
 
   SequenceExpression: 1,
 } as const satisfies Partial<Record<AST.Expression["type"], number>>;
@@ -260,18 +259,22 @@ function operandOfUnaryExprNeedsParens(node: AST.Expression): boolean {
   );
 }
 
-export function expectAssignmentExprNeedsParen(
-  node: AST.Expression | AST.SpreadElement,
-): boolean {
-  return (
-    EXPRESSIONS_PRECEDENCE[node.type] <
-    EXPRESSIONS_PRECEDENCE.AssignmentExpression
-  );
+// A bare comma in an AssignmentExpression position can start another list item.
+export function writeAssignmentExpression(
+  node: AST.Expression | AST.DefaultExportDeclarations | AST.SpreadElement,
+  context: PrinterContext,
+  forceParens = false,
+): void {
+  if (forceParens || node.type === "SequenceExpression") {
+    context.write("(");
+    context.writeNode(node);
+    context.write(")");
+  } else {
+    context.writeNode(node);
+  }
 }
 
-export function expectLHSExprNeedsParen(
-  node: AST.Expression | AST.SpreadElement,
-): boolean {
+export function expectLHSExprNeedsParen(node: AST.Expression): boolean {
   return (
     EXPRESSIONS_PRECEDENCE[node.type] < EXPRESSIONS_PRECEDENCE.MemberExpression
   );
@@ -460,7 +463,12 @@ export function getDefaultPrinters(options: DefaultPrintersOptions = {}) {
     return (node: T, context: PrinterContext) => {
       const generatedStart = context.generatedOffset;
       printBody(node, context);
-      return writeOptionalTypeAnnotation(node, context, options, generatedStart);
+      return writeOptionalTypeAnnotation(
+        node,
+        context,
+        options,
+        generatedStart,
+      );
     };
   }
 
@@ -591,14 +599,7 @@ function printVariableDeclarator(
   context.writeNode(declarator.id);
   if (declarator.init) {
     context.write(" = ");
-    const needsParens = expectAssignmentExprNeedsParen(declarator.init);
-    if (needsParens) {
-      context.write("(");
-      context.writeNode(declarator.init);
-      context.write(")");
-    } else {
-      context.writeNode(declarator.init);
-    }
+    writeAssignmentExpression(declarator.init, context);
   }
 }
 
@@ -796,7 +797,7 @@ function printForOfStatement(
     context.writeNode(statement.left);
   }
   context.write(" of ");
-  context.writeNode(statement.right);
+  writeAssignmentExpression(statement.right, context);
   context.write(") ");
   context.writeNode(statement.body);
 }
@@ -990,15 +991,9 @@ function printConditionalExpression(
     context.writeNode(expr.test);
   }
   context.write(" ? ");
-  context.writeNode(expr.consequent);
+  writeAssignmentExpression(expr.consequent, context);
   context.write(" : ");
-  if (operandOfBinaryExprNeedsParens(expr.alternate, expr, "right")) {
-    context.write("(");
-    context.writeNode(expr.alternate);
-    context.write(")");
-  } else {
-    context.writeNode(expr.alternate);
-  }
+  writeAssignmentExpression(expr.alternate, context);
 }
 
 function printYieldExpression(
@@ -1011,15 +1006,7 @@ function printYieldExpression(
     const leadingComments = context.options.getLeadingComments?.(expr.argument);
     const needsParensASi =
       leadingComments?.some((c) => commentNeedsNewline(c)) ?? false;
-    const needsParens =
-      needsParensASi || expectAssignmentExprNeedsParen(expr.argument);
-    if (needsParens) {
-      context.write("(");
-      context.writeNode(expr.argument);
-      context.write(")");
-    } else {
-      context.writeNode(expr.argument);
-    }
+    writeAssignmentExpression(expr.argument, context, needsParensASi);
   }
 }
 
@@ -1045,7 +1032,7 @@ function printSequenceExpression(
   expr: AST.SequenceExpression,
   context: PrinterContext,
 ): void {
-  context.writeNodeList(expr.expressions, ", ");
+  context.writeExpressionListWithCommaSep(expr.expressions);
 }
 
 function printCallExpression(
@@ -1190,6 +1177,9 @@ function printArrayExpression(
 ): void {
   context.write("[");
   context.writeExpressionListWithCommaSep(array.elements);
+  if (array.elements.at(-1) === null) {
+    context.write(",");
+  }
   context.write("]");
 }
 
@@ -1199,6 +1189,9 @@ function printArrayPattern(
 ): void {
   context.write("[");
   context.writeNodeList(pattern.elements, ", ");
+  if (pattern.elements.at(-1) === null) {
+    context.write(",");
+  }
   context.write("]");
 }
 
@@ -1238,7 +1231,7 @@ function printProperty(
       }
       if (property.computed === true) {
         context.write("[");
-        context.writeNode(property.key);
+        writeAssignmentExpression(property.key, context);
         context.write("]");
       } else {
         context.writeNode(property.key);
@@ -1254,13 +1247,13 @@ function printProperty(
 
     if (property.computed === true) {
       context.write("[");
-      context.writeNode(property.key);
+      writeAssignmentExpression(property.key, context);
       context.write("]: ");
     } else {
       context.writeNode(property.key);
       context.write(": ");
     }
-    context.writeNode(property.value);
+    writeAssignmentExpression(property.value as AST.Expression, context);
   }
 }
 
@@ -1269,14 +1262,7 @@ function printSpreadElement(
   context: PrinterContext,
 ): void {
   context.write("...");
-  const needsParens = expectAssignmentExprNeedsParen(spread.argument);
-  if (needsParens) {
-    context.write("(");
-    context.writeNode(spread.argument);
-    context.write(")");
-  } else {
-    context.writeNode(spread.argument);
-  }
+  writeAssignmentExpression(spread.argument, context);
 }
 
 function printRestElement(
@@ -1293,7 +1279,7 @@ function printAssignmentPattern(
 ): void {
   context.writeNode(pattern.left);
   context.write(" = ");
-  context.writeNode(pattern.right);
+  writeAssignmentExpression(pattern.right, context);
 }
 
 function printTemplateLiteral(
@@ -1419,7 +1405,7 @@ export function canStartConciseBody(
   if (customGuard(body)) {
     return false;
   }
-  if (expectAssignmentExprNeedsParen(body)) {
+  if (body.type === "SequenceExpression") {
     return false;
   }
   let lhs: AST.Expression | AST.PrivateIdentifier;
@@ -1662,7 +1648,7 @@ function printPropertyDefinition(
   }
   if (node.computed === true) {
     context.write("[");
-    context.writeNode(node.key);
+    writeAssignmentExpression(node.key, context);
     context.write("]");
   } else {
     context.writeNode(node.key);
@@ -1677,7 +1663,7 @@ function printPropertyDefinition(
   }
   if (node.value) {
     context.write(" = ");
-    context.writeNode(node.value);
+    writeAssignmentExpression(node.value, context);
   }
   context.write(";");
 }
@@ -1718,7 +1704,7 @@ function printMethodDefinition(
   }
   if (def.computed === true) {
     context.write("[");
-    context.writeNode(def.key);
+    writeAssignmentExpression(def.key, context);
     context.write("]");
   } else {
     context.writeNode(def.key);
@@ -1884,7 +1870,13 @@ function printExportDefaultDeclaration(
     decl = rest as typeof decl;
   }
   context.write("export default ");
-  context.writeNode(decl);
+  if (decl.type === "SequenceExpression") {
+    context.write("(");
+    context.writeNode(decl);
+    context.write(")");
+  } else {
+    context.writeNode(decl);
+  }
   if (
     decl.type !== "FunctionDeclaration" &&
     decl.type !== "ClassDeclaration" &&
@@ -2092,7 +2084,7 @@ function printTSPropertySignature(
   }
   if (signature.computed === true) {
     context.write("[");
-    context.writeNode(signature.key);
+    writeAssignmentExpression(signature.key, context);
     context.write("]");
   } else {
     context.writeNode(signature.key);
@@ -2200,7 +2192,7 @@ function printTSMethodSignature(
   }
   if (signature.computed === true) {
     context.write("[");
-    context.writeNode(signature.key);
+    writeAssignmentExpression(signature.key, context);
     context.write("]");
   } else {
     context.writeNode(signature.key);
@@ -2575,7 +2567,7 @@ function printTSEnumMember(
   context.writeNode(node.id);
   if (node.initializer) {
     context.write(" = ");
-    context.writeNode(node.initializer);
+    writeAssignmentExpression(node.initializer, context);
   }
 }
 
@@ -2670,7 +2662,7 @@ function printTSExportAssignment(
   context: PrinterContext,
 ): void {
   context.write("export = ");
-  context.writeNode(node.expression);
+  writeAssignmentExpression(node.expression, context);
   context.write(";");
 }
 
