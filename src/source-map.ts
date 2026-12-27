@@ -13,6 +13,10 @@ export interface SourceMapOptions {
   file?: string;
   /** Embed the original text. Defaults to true. */
   includeContent?: boolean;
+  /** Map each UTF-16 column of equal-length ranges. Defaults to false. */
+  hires?: boolean;
+  /** End mappings explicitly at generated gaps. Defaults to false. */
+  markUnmappedGaps?: boolean;
 }
 
 function lineStarts(text: string): number[] {
@@ -37,9 +41,85 @@ function findLine(starts: number[], offset: number): number {
 /** Convert a print result to a single-source, encoded Source Map V3. */
 export function toSourceMap<Data = undefined>(
   { code, mappings }: PrintResult<Data>,
-  { source, sourceFile, file, includeContent = true }: SourceMapOptions,
+  {
+    source,
+    sourceFile,
+    file,
+    includeContent = true,
+    hires = false,
+    markUnmappedGaps = false,
+  }: SourceMapOptions,
 ): SourceMap {
   const starts = lineStarts(source);
+  let originalLine = 0;
+  function segment(column: number, offset: number): SourceMapSegment {
+    if (
+      offset < starts[originalLine] ||
+      offset >= (starts[originalLine + 1] ?? Infinity)
+    ) {
+      originalLine = findLine(starts, offset);
+    }
+    return [column, 0, originalLine, offset - starts[originalLine]];
+  }
+
+  const lines = hires
+    ? mapRanges(code, mappings, segment, markUnmappedGaps)
+    : mapStarts(code, mappings, segment, markUnmappedGaps);
+  return new SourceMap({
+    ...(file !== undefined && { file }),
+    sources: [sourceFile],
+    ...(includeContent && { sourcesContent: [source] }),
+    names: [],
+    mappings: lines,
+  });
+}
+
+type MakeSegment = (column: number, offset: number) => SourceMapSegment;
+
+function mapStarts(
+  code: string,
+  mappings: Mapping[],
+  segment: MakeSegment,
+  markUnmappedGaps: boolean,
+): SourceMapSegment[][] {
+  const starts = lineStarts(code);
+  const lines = starts.map((): SourceMapSegment[] => []);
+  let line = 0;
+  let end = 0;
+
+  function markGap(next: number) {
+    if (
+      lines[line].length &&
+      end < next &&
+      end < (starts[line + 1] ?? code.length) &&
+      !"\r\n\u2028\u2029".includes(code[end])
+    ) {
+      lines[line].push([end - starts[line]]);
+    }
+  }
+
+  const sorted = mappings.toSorted(
+    (a, b) => a.generatedStart - b.generatedStart,
+  );
+  for (const { generatedStart, generatedEnd, sourceStart } of sorted) {
+    if (markUnmappedGaps) {
+      markGap(generatedStart);
+      // Keep a zero-length anchor visible at its own column.
+      end = Math.max(end, generatedEnd, generatedStart + 1);
+    }
+    line = findLine(starts, generatedStart);
+    lines[line].push(segment(generatedStart - starts[line], sourceStart));
+  }
+  if (markUnmappedGaps) markGap(code.length);
+  return lines;
+}
+
+function mapRanges(
+  code: string,
+  mappings: Mapping[],
+  segment: MakeSegment,
+  markUnmappedGaps: boolean,
+): SourceMapSegment[][] {
   // Later starts take precedence. At equal starts prefer the shorter range,
   // then the first input mapping. Resume outer ranges when inner ones end.
   const sorted = mappings.toSorted(
@@ -48,7 +128,6 @@ export function toSourceMap<Data = undefined>(
   );
   const active: Mapping[] = [];
   let next = 0;
-  let originalLine = 0;
   let segments: SourceMapSegment[] = [];
   const lines = [segments];
   let lineStart = 0;
@@ -92,24 +171,14 @@ export function toSourceMap<Data = undefined>(
     const column = i - lineStart;
     // A one-field segment stops the preceding mapping in a generated gap.
     if (offset === undefined) {
-      segments.push([column]);
+      if (markUnmappedGaps) {
+        segments.push([column]);
+      }
       continue;
     }
 
-    if (
-      offset < starts[originalLine] ||
-      offset >= (starts[originalLine + 1] ?? Infinity)
-    ) {
-      originalLine = findLine(starts, offset);
-    }
-    segments.push([column, 0, originalLine, offset - starts[originalLine]]);
+    segments.push(segment(column, offset));
   }
 
-  return new SourceMap({
-    ...(file !== undefined && { file }),
-    sources: [sourceFile],
-    ...(includeContent && { sourcesContent: [source] }),
-    names: [],
-    mappings: lines,
-  });
+  return lines;
 }

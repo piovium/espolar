@@ -14,6 +14,33 @@ function range(
   return { generatedStart, generatedEnd, sourceStart, sourceEnd, data: null };
 }
 
+it("maps only starts by default, including empty ranges and EOF", () => {
+  const map = toSourceMap(
+    {
+      code: "ab--x\r\ny\n",
+      mappings: [
+        range(9, 9, 4, 4),
+        range(0, 2, 0, 2),
+        range(3, 3, 2, 3),
+        range(4, 8, 3, 3),
+      ],
+    },
+    { source: "abcd", sourceFile: "in.js" },
+  );
+  expect(map.mappings).toBe("AAAA,GAAE,CAAC;;AAAC");
+});
+
+it("controls column mapping and gap markers independently", () => {
+  const result = { code: "ab--", mappings: [range(0, 2, 0, 2)] };
+  const options = { source: "ab", sourceFile: "in.js" };
+  expect(toSourceMap(result, options).mappings).toBe("AAAA");
+  expect(toSourceMap(result, { ...options, hires: true }).mappings).toBe(
+    "AAAA,CAAC",
+  );
+  expect(toSourceMap(result, { ...options, markUnmappedGaps: true }).mappings)
+    .toBe("AAAA,E");
+});
+
 it("preserves UTF-16 columns and JS line breaks in a merged print result", () => {
   const source = '"😀";\r\nfoo();\rbar();\u2028baz();\u2029end();';
   const ast = Parser.extend(tsPlugin()).parse(source, {
@@ -25,6 +52,7 @@ it("preserves UTF-16 columns and JS line breaks in a merged print result", () =>
     source,
     sourceFile: "input.ts",
     file: "output.js",
+    hires: true,
   });
   expect(map).toMatchObject({
     file: "output.js",
@@ -47,7 +75,13 @@ it("anchors replacements on each line and leaves gaps unmapped", () => {
   const mappings = [range(9, 10, 0, 1), range(1, 7, 602, 603)];
   const map = toSourceMap(
     { code: "!abc\nde--a", mappings },
-    { source, sourceFile: "in.js", includeContent: false },
+    {
+      source,
+      sourceFile: "in.js",
+      includeContent: false,
+      hires: true,
+      markUnmappedGaps: true,
+    },
   );
   const serialized = JSON.parse(map.toString());
   expect(serialized).not.toHaveProperty("sourcesContent");
@@ -85,7 +119,7 @@ it("resumes outer ranges after overlaps and ignores empty ranges", () => {
         range(3, 3, 0, 0),
       ],
     },
-    { source: "abcdefg", sourceFile: "in.js" },
+    { source: "abcdefg", sourceFile: "in.js", hires: true },
   );
   expect(map.mappings).toBe("AAAA,CAAI,CAAE,CAAH");
 });

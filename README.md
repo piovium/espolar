@@ -60,11 +60,6 @@ const mapJSON = map.toString();
 `sourceFile` identifies the original file. The generated filename `file` is
 optional. Set `includeContent: false` to omit `sourcesContent`.
 
-Equal-length ranges map each UTF-16 column to its corresponding source
-position. Other ranges point to their source start on each generated line.
-Generated gaps stay unmapped. For overlaps, the latest start wins, then
-the shortest range, then the first input mapping. Empty generated ranges
-and custom mapping data are ignored.
 
 ### Custom printer
 
